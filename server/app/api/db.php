@@ -71,6 +71,35 @@ class DB {
       $this->write_json("watch_later.json", $items);
     }
 
+    public function get_tv_queue(): array {
+      return $this->read_json('tv_queue.json');
+    }
+
+    public function add_tv_video(array $video): void {
+      $this->change_tv_queue(function ($queue) use ($video) {
+        $queue = array_values(array_filter($queue, fn($item) => $item['id'] !== $video['id']));
+        if (count($queue) >= 500) throw new \RuntimeException('The TV watch list is full.');
+        $queue[] = $video;
+        return $queue;
+      });
+    }
+
+    public function remove_tv_video(string $id): void {
+      $this->change_tv_queue(fn($queue) => array_values(array_filter($queue, fn($item) => $item['id'] !== $id)));
+    }
+
+    private function change_tv_queue(callable $change): void {
+      $lock = @fopen($this->root . '/.tv.lock', 'c');
+      if ($lock === false) throw new StorageException('Cannot open the TV watch list lock.');
+      try {
+        if (!@flock($lock, LOCK_EX)) throw new StorageException('Cannot lock the TV watch list.');
+        $this->write_json('tv_queue.json', $change($this->get_tv_queue()));
+      } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+      }
+    }
+
     // Starred videos, newest first. They keep everything the page shows (also the description),
     // because the feed only shows channels that are still subscribed.
     public function get_starred() {

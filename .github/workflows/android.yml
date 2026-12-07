@@ -73,6 +73,30 @@ jobs:
           path: android/app/build/outputs/apk/release/oabos-arm64-v8a-release.apk
           archive: false
           if-no-files-found: error
+      - name: Build universal TV release
+        if: github.event_name != 'pull_request'
+        run: gradle -PtvBuild=true :app:assembleRelease --stacktrace
+      - name: Verify and name TV APK
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk=app/build/outputs/apk/release/app-release.apk
+          certificate=$("$tools/apksigner" verify --print-certs "$apk" |
+            sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          test "$certificate" = 582527854bd18dc7bb7e850d0b158ec485ae3355ad8d272b953f5056655135b7
+          badging=$("$tools/aapt" dump badging "$apk")
+          grep -q "'armeabi-v7a'" <<< "$badging"
+          grep -q "'arm64-v8a'" <<< "$badging"
+          if grep -q '^application-debuggable' <<< "$badging"; then exit 1; fi
+          mv "$apk" app/build/outputs/apk/release/oabos-tv-release.apk
+      - name: Upload universal TV APK
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          path: android/app/build/outputs/apk/release/oabos-tv-release.apk
+          archive: false
+          if-no-files-found: error
       - name: Remove release signing credentials
         if: always() && github.event_name != 'pull_request'
         run: rm -f app/signing/oabos-release.p12 app/signing/oabos-release.password

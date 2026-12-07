@@ -10,6 +10,24 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import androidx.compose.runtime.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun rememberSponsorSegments(
+    context: Context, account: String?, id: String, enabled: Boolean, canPlay: Boolean, online: Boolean,
+): List<SponsorSegment> {
+    var segments by remember(id, account, enabled) { mutableStateOf(emptyList<SponsorSegment>()) }
+    LaunchedEffect(id, account, enabled, canPlay, online) {
+        if (!enabled || !canPlay || account == null) return@LaunchedEffect
+        val store = AppStore.get(context)
+        val cached = withContext(Dispatchers.IO) { SponsorBlock.cached(store, account, id) }
+        segments = cached?.segments.orEmpty()
+        if (online) segments = withContext(Dispatchers.IO) { SponsorBlock.refresh(store, account, id, cached) }
+    }
+    return segments
+}
 
 internal data class SponsorSegment(val start: Double, val end: Double, val videoDuration: Double = 0.0)
 

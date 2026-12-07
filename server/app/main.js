@@ -1051,7 +1051,30 @@ document.addEventListener("click", event => {
     if (button) toggleWatchLater(button.dataset.watchLater);
     const starButton = event.target.closest("[data-star]");
     if (starButton) toggleStarred(starButton.dataset.star);
+    const tvButton = event.target.closest("[data-tv-queue]");
+    if (tvButton) sendToTv(tvButton);
 });
+
+async function sendToTv(button) {
+    const item = button.closest('.feed-item');
+    if (!item || button.disabled) return;
+    button.disabled = true;
+    const fields = new URLSearchParams({
+        type: 'tv_queue_add', id: button.dataset.tvQueue,
+        title: item.querySelector('.video-title')?.textContent.trim() || '',
+        channel: item.querySelector('.channel-name')?.textContent.trim() || '',
+        channel_id: item.dataset.channelId || '', youtube_id: item.dataset.youtubeId || '',
+        date: item.dataset.date || '', duration: item.dataset.duration || '', views: item.dataset.views || '',
+    });
+    try {
+        const response = await fetch('api/app.php', { method: 'POST', body: fields, credentials: 'same-origin' });
+        const result = await response.json();
+        if (!response.ok || result.error) throw new Error(result.error || 'Speichern fehlgeschlagen.');
+        showFeedStatus('Zur TV-Watchlist hinzugefügt', false, 3000);
+    } catch (error) {
+        showFeedStatus(error.message || 'Die TV-Watchlist konnte nicht gespeichert werden.', false, 4000);
+    } finally { button.disabled = false; }
+}
 
 // Favorites: starred videos are kept on the server with everything the card shows,
 // so they stay for years, long after they left the feed. Saved one change at a time.

@@ -4,6 +4,8 @@
 /app/data/*.json
 !/app/data/config.json
 /app/data/.lock
+/app/data/.devices.lock
+/app/data/user/**/.tv.lock
 /app/data/**/.tmp-*
 
 # Locally generated account recovery files and temporary passwords

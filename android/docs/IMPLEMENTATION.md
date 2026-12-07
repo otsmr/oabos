@@ -1,6 +1,6 @@
 # OABOS Android
 
-The Android app signs in to an existing HTTPS OABOS installation. It uses the session cookie and the current PHP endpoints. Feed cards, subscriptions, favorites, channel groups, and the autoplay queue are read from the same account page the website uses.
+The Android phone and TV apps connect to an existing HTTPS OABOS installation using the dedicated version 1 JSON API at `api/app.php`. The apps use the existing session cookie, stored encrypted on-device. Feeds, subscriptions, favorites, channel groups, progress and watch lists come from JSON; the apps do not parse the website's HTML. Deploy the updated server before updating the app. Older Android clients and the website can continue using their existing endpoints.
 
 Choose **Downloads** to play saved videos, see transfer progress, or cancel a queued item. Long-press a video in the feed to select several videos for a batch. Set the default quality and parallel download limit under **Settings → Downloads**. Downloads queue in the background, use Wi-Fi, and retry automatically with increasing delays after failures. Playback started from Downloads keeps Up Next limited to files saved on the device.
 
@@ -18,7 +18,7 @@ Use JDK 17, Gradle 8.9, Android SDK 35, and Build Tools 35.0.0.
 gradle :app:testReleaseUnitTest :app:assembleRelease
 ```
 
-GitHub Actions builds one signed ARM64 release APK and publishes `oabos-arm64-v8a-release.apk` as a direct download. The workflow verifies the APK’s architecture, release mode, and signing certificate before uploading.
+GitHub Actions publishes the signed phone APK `oabos-arm64-v8a-release.apk` and the universal TV APK `oabos-tv-release.apk`. Both contain the phone and TV entry points; the TV APK additionally includes 32-bit ARM and x86 libraries. Build it locally with `gradle -PtvBuild=true :app:assembleRelease`. Both APKs use the same package and signing certificate. The workflow verifies release mode, architecture, and signing certificate before uploading.
 
 Keep the release keystore (`app/signing/oabos-release.p12`) and its password (`app/signing/oabos-release.password`) locally; Git ignores both. Android requires the same signing certificate for future upgrades, so back up both files securely. Moving from the earlier debug APK to the release APK requires a fresh install and removes data stored locally by the debug APK.
 
@@ -41,5 +41,32 @@ gh secret set ANDROID_KEYSTORE_PASSWORD --repo OWNER/REPOSITORY < app/signing/oa
 Base64 is only an encoding; store the encoded key as a secret, never in the workflow YAML or a committed file. See [GitHub's Actions secrets documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
 
 The workflow restores these two files for pushes and manual runs, uses the existing key alias `oabos-release`, verifies the existing signing certificate, and deletes the restored files afterward. Pull requests build and test a debug APK without release credentials, including contributions from forks. After saving the secrets and pushing the workflow change, run **Actions → Android ARM64 release → Run workflow** on `main` to verify signing.
+
+## Native API and TV pairing
+
+All native API operations use form-encoded `POST` requests to `api/app.php`, with an operation in `type`. Responses are JSON with `Cache-Control: no-store`. Authenticated requests send the `odmin_token` cookie. No API keys or credentials are placed in URLs.
+
+| Operation | Purpose |
+| --- | --- |
+| `authenticate` | Existing password login, registration or reset via `auth_action`; successful requests set the session cookie. |
+| `bootstrap` | API version, account ID, structured videos, channels, cursor, progress, favorites, Autoplay, TV watch list, groups and account capabilities. |
+| `feed_page`, `channel_feed`, `channel_videos` | Structured video objects, including timestamps, artwork, duration and views; no rendered cards. |
+| `device_start` | Anonymous TV request; returns an eight-character `user_code`, private `device_code`, expiry and poll interval. |
+| `device_approve` | Signed-in phone approves a `user_code` for its account. |
+| `device_poll` | TV submits both codes; returns `pending` or consumes the approval and sets a new TV session cookie. |
+| `tv_queue`, `tv_queue_add`, `tv_queue_remove` | Read or change the current account's TV watch list. Add/remove use `id`; additions accept the video's title, channel and metadata. |
+| `logout` | Revoke the current session. |
+
+The API also exposes the existing subscription, favorites, settings, progress, discovery and passkey-management operations. Authentication failures use HTTP 401; pairing expiry or unknown requests use 404, repeated approval uses 409, throttling uses 429, and storage failures use 503. Legacy operation validation errors also return an `error` field.
+
+On TV, open OAbos from the TV launcher and enter the HTTPS server URL. Approve its code using **Settings → Connect a TV** in the phone app, **Settings → TV verbinden** on the website, or the TV's QR code. The QR code opens `pair.php?code=…`; it contains only the public code, never the TV's private polling secret. The web page requires sign-in and explicit confirmation, protects approval with a CSRF token, and does not approve devices on GET.
+
+Codes expire after ten minutes and can be consumed once. The server stores hashes of both codes, limits pending requests and enforces a five-second polling interval. The TV stores its resulting session through the same encrypted session storage as the phone app. Signing out on TV revokes that session; changing the account password also revokes other sessions.
+
+The TV watch list is stored separately in `data/user/<id>/tv_queue.json`, with locked additions/removals so other devices cannot overwrite concurrent changes. It is shared by TVs signed into the same account and refreshes every ten seconds while the TV is visible. Completed videos leave the TV watch list. The phone's Autoplay list stays separate.
+
+TV playback uses the shared in-app player, SponsorBlock lookup/cache and skip logic, local downloads, and progress synchronization. On a new TV installation SponsorBlock defaults to enabled. While the video has focus, press Left/Right to seek ten seconds, OK to play/pause, Down to reach controls, and Back to return. Media play/pause and seek buttons also work.
+
+Tests: `php server/tests/storage_test.php`, `php server/tests/app_api_test.php`, Android unit tests, and `TvPlaybackTest` for playback, sponsor skipping and remote controls. The server workflow additionally exercises a real disk-full temporary filesystem.
 
 If the files were already tracked in another checkout, run `git rm --cached app/signing/oabos-release.p12 app/signing/oabos-release.password` there and commit the removal; this keeps the local files. Ignoring or untracking files does not remove them from previous commits. If the key and password were previously exposed to untrusted readers, consider them compromised; replacing an installed app's signing key requires planning to preserve update compatibility.

@@ -55,6 +55,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     var playing by mutableStateOf<Video?>(null)
         private set
     private var playbackList by mutableStateOf<List<Video>>(emptyList())
+    private var tvPlayback by mutableStateOf(false)
     private var playedVideos by mutableStateOf(emptySet<String>())
     var playbackFile by mutableStateOf<Download?>(null)
         private set
@@ -284,6 +285,35 @@ class AppController(private val context: Context, private val scope: CoroutineSc
         }
     }
 
+    fun approveTv(code: String, success: () -> Unit) = task {
+        val saved = account ?: return@task
+        withContext(Dispatchers.IO) { saved.client().approveTv(code) }
+        success()
+    }
+
+    internal suspend fun refreshTvQueue() {
+        val saved = account ?: return
+        val videos = withContext(Dispatchers.IO) { saved.client().tvQueue() }
+        if (account?.key == saved.key) feed?.let { setFeed(saved, it.copy(tvQueue = videos)) }
+    }
+
+    fun toggleTvQueue(video: Video) = task {
+        if (video.localOnly) return@task
+        val saved = account ?: return@task
+        val current = feed ?: return@task
+        val exists = current.tvQueue.any { it.id == video.id }
+        withContext(Dispatchers.IO) {
+            saved.client().api(if (exists) "tv_queue_remove" else "tv_queue_add", mapOf(
+                "id" to video.id, "title" to video.title, "channel" to video.channel,
+                "channel_id" to video.channelId, "youtube_id" to video.youtubeId,
+                "date" to video.date.toString(), "duration" to video.durationSeconds.toString(),
+                "views" to video.views?.toString().orEmpty(),
+            ))
+        }
+        setFeed(saved, current.copy(tvQueue = if (exists) current.tvQueue.filterNot { it.id == video.id }
+            else current.tvQueue + video))
+    }
+
     fun setQueue(videos: List<Video>) = task { saveQueue(videos) }
 
     private suspend fun saveQueue(videos: List<Video>) {
@@ -363,6 +393,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     }
 
     fun playFrom(video: Video, videos: List<Video>) {
+        tvPlayback = false
         downloadsOnly = video.localOnly
         playbackList = videos
         playedVideos = emptySet()
@@ -370,6 +401,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     }
 
     fun playDownloaded(item: Download) {
+        tvPlayback = false
         val key = account?.key ?: return
         if (downloads.media(key, item) == null) return
         val saved = items.filter { downloads.media(key, it) != null }.map(Download::video)
@@ -447,7 +479,11 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     }
 
     fun upcoming(video: Video): List<Video> {
-        val queue = if (downloadsOnly) emptyList() else feed?.queue.orEmpty()
+        val queue = when {
+            downloadsOnly -> emptyList()
+            tvPlayback -> feed?.tvQueue.orEmpty()
+            else -> feed?.queue.orEmpty()
+        }
         return upcomingVideos(video.id, queue, playbackList).filter {
             it.id !in playedVideos && (!downloadsOnly || downloadedVideo(it) != null)
         }
@@ -492,6 +528,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
         playbackList = emptyList()
         playedVideos = emptySet()
         downloadsOnly = false
+        tvPlayback = false
         details = ""
         detailViews = null
     }
@@ -501,12 +538,28 @@ class AppController(private val context: Context, private val scope: CoroutineSc
         val saved = account ?: return
         val next = upcoming(video).firstOrNull()
         val current = feed
+        if (tvPlayback) {
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { saved.client().api("tv_queue_remove", mapOf("id" to video.id)) }
+                    refreshTvQueue()
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { issue = explanation(e) }
+            }
+            if (next != null) playNext(next) else closePlayer()
+            return
+        }
         if (!downloadsOnly && !video.localOnly && current != null && current.queue.any { it.id == video.id }) {
             store.completeQueueItem(saved.key, video.id)
             feed = current.copy(queue = current.queue.filterNot { it.id == video.id })
             ProgressSync.request(context)
         }
         next?.let(::playNext)
+    }
+
+    fun playOnTv(video: Video) {
+        playFrom(video, feed?.tvQueue.orEmpty())
+        tvPlayback = true
     }
 
     fun record(video: Video, seconds: Double, duration: Double, sync: Boolean) {

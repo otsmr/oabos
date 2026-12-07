@@ -21,7 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.util.UUID
 
-private enum class Edit { SUBSCRIBE, GROUP, REMOVE_GROUP, MOVE, REMOVE_CHANNEL, PASSWORD, PASSKEY, RESET, SIGN_OUT }
+private enum class Edit { SUBSCRIBE, GROUP, REMOVE_GROUP, MOVE, REMOVE_CHANNEL, PASSWORD, PASSKEY, RESET, SIGN_OUT, PAIR_TV }
 
 @Composable
 internal fun Settings(
@@ -67,6 +67,8 @@ internal fun Settings(
                     if (current?.resetAccounts?.isNotEmpty() == true) {
                         SettingsAction("Create password reset link", enabled = canEdit) { edit = Edit.RESET }
                     }
+                    SettingsDivider()
+                    SettingsAction("Connect a TV", supporting = "Enter the code shown on your TV", enabled = canEdit) { edit = Edit.PAIR_TV }
                     SettingsDivider()
                     SettingsAction("Sign out", enabled = !app.busy, destructive = true) { edit = Edit.SIGN_OUT }
                 }
@@ -183,6 +185,9 @@ internal fun Settings(
     val dismiss = { edit = null }
     val groups = current?.groups.orEmpty()
     when (edit) {
+        Edit.PAIR_TV -> TextDialog("Connect a TV", "TV code (ABCD-EFGH)", "", dismiss, submitLabel = "Connect") { code ->
+            app.approveTv(code, dismiss)
+        }
         Edit.SUBSCRIBE -> TextDialog("Add a channel", "YouTube channel or video URL", "", dismiss) { url ->
             app.subscribe(url)
             dismiss()

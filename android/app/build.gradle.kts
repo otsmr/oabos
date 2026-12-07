@@ -8,6 +8,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 val ytDlpVersion = "2026.11.23"
 val ytDlpSha256 = "e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256"
 val extractorResources = layout.buildDirectory.dir("generated/yt-dlp/res")
+val tvBuild = providers.gradleProperty("tvBuild").map(String::toBoolean).getOrElse(false)
 val syncExtractor by tasks.registering {
     val output = extractorResources.map { it.file("raw/ytdlp") }
     inputs.property("version", ytDlpVersion)
@@ -30,8 +31,8 @@ android {
         applicationId = "de.oabos.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.2.15"
+        versionCode = 18
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     val releaseSigning = signingConfigs.create("release") {
@@ -47,7 +48,9 @@ android {
     }
     buildTypes {
         getByName("release") {
-            ndk { abiFilters += "arm64-v8a" }
+            ndk {
+                abiFilters += if (tvBuild) setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64") else setOf("arm64-v8a")
+            }
             signingConfig = releaseSigning
         }
     }
@@ -72,7 +75,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.jsoup:jsoup:1.18.3")
+    implementation("com.google.zxing:core:3.5.4")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")

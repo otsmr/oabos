@@ -207,6 +207,16 @@ namespace ODMIN {
             $this->session->user_name = $found_user['username'];
         }
 
+        // Called only after DevicePairing validates the TV's private device secret
+        // and consumes an approval made by an authenticated account owner.
+        public function sign_in_paired_device(string $user_id): array {
+            $users = $this->get_users();
+            $index = $this->find_user_index($users, $user_id);
+            if ($index === null) throw new \RuntimeException('The paired account no longer exists.');
+            $this->start_session($users[$index]);
+            return ['id' => $user_id, 'username' => $users[$index]['username']];
+        }
+
         // Signs the account out everywhere, except for the given session
         private function remove_sessions(string $user_id, string $keep_token = ""): void {
             $this->locked(function () use ($user_id, $keep_token) {

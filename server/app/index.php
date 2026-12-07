@@ -646,6 +646,10 @@ if (!$show_auth) {
                         <p class="settings-hint"><?php echo count($yt_abos) === 1 ? "1 Kanal abonniert" : count($yt_abos) . " Kanäle abonniert"; ?></p>
                     </div>
                 </div>
+                <a class="settings-row clickable" href="pair.php">
+                    <span><span class="settings-label">TV verbinden</span>
+                    <span class="settings-hint">Den Code vom TV eingeben oder den QR-Code am TV scannen.</span></span>
+                </a>
                 <label class="settings-row">
                     <span>
                         <span class="settings-label">Abos öffentlich</span>

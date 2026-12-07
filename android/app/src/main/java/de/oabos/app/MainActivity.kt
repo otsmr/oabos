@@ -110,7 +110,7 @@ private enum class Tab(val label: String, val icon: Int) {
 }
 
 private enum class Library(val label: String) {
-    FAVORITES("Favorites"), QUEUE("Autoplay"), HISTORY("History"),
+    FAVORITES("Favorites"), QUEUE("Autoplay"), TV_QUEUE("TV watch list"), HISTORY("History"),
 }
 
 class OabosViewModel(application: Application) : AndroidViewModel(application) {
@@ -516,6 +516,7 @@ class MainActivity : ComponentActivity() {
                                 val videos = when (library) {
                                     Library.FAVORITES -> current?.favorites.orEmpty()
                                     Library.QUEUE -> current?.queue.orEmpty()
+                                    Library.TV_QUEUE -> current?.tvQueue.orEmpty()
                                     Library.HISTORY -> app.history.entries.sortedByDescending { it.value.local?.timestamp }
                                         .mapNotNull { (id, entry) -> entry.video ?: loaded[id] }
                                 }
@@ -590,14 +591,8 @@ class MainActivity : ComponentActivity() {
     ) {
         val canPlay = file != null || (!app.downloadsOnly && online)
         val accountKey = app.account?.key
-        var sponsorSegments by remember(video.id, accountKey, app.sponsorBlockEnabled) { mutableStateOf(emptyList<SponsorSegment>()) }
-        LaunchedEffect(video.id, accountKey, app.sponsorBlockEnabled, canPlay, online) {
-            if (!app.sponsorBlockEnabled || !canPlay || accountKey == null) return@LaunchedEffect
-            val store = AppStore.get(applicationContext)
-            val cached = withContext(Dispatchers.IO) { SponsorBlock.cached(store, accountKey, video.id) }
-            sponsorSegments = cached?.segments.orEmpty()
-            if (online) sponsorSegments = withContext(Dispatchers.IO) { SponsorBlock.refresh(store, accountKey, video.id, cached) }
-        }
+        val sponsorSegments = rememberSponsorSegments(applicationContext, accountKey, video.id,
+            app.sponsorBlockEnabled, canPlay, online)
         val expanded = fullscreen || pip
         val layout = if (pip) modifier.fillMaxSize() else if (fullscreen) {
             modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout)
@@ -1033,6 +1028,9 @@ internal fun VideoQuickActions(video: Video, app: AppController, canEdit: Boolea
         Icon(painterResource(R.drawable.ic_library), if (queued) "Remove from autoplay" else "Add to autoplay",
             Modifier.size(20.dp))
     }
+    ThumbnailAction(current?.tvQueue?.any { it.id == video.id } == true, canEdit, { app.toggleTvQueue(video) }) {
+        Icon(painterResource(R.drawable.ic_tv), "TV watch list", Modifier.size(20.dp))
+    }
 }
 
 @Composable
@@ -1068,6 +1066,11 @@ private fun VideoActions(video: Video, app: AppController, canEdit: Boolean,
     val queued = current?.queue?.any { it.id == video.id } == true
     val editable = current != null && (canEdit || (!current.modern && !app.busy))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!video.localOnly) ActionButton(onClick = { app.toggleTvQueue(video) }, enabled = canEdit) {
+            Icon(painterResource(R.drawable.ic_tv), null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (current?.tvQueue?.any { it.id == video.id } == true) "On TV watch list" else "Watch on TV")
+        }
         if (onDownload != null) PrimaryButton(onClick = onDownload) {
             Icon(painterResource(R.drawable.ic_download), null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))

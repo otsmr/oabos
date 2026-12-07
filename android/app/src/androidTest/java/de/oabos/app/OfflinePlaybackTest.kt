@@ -139,7 +139,7 @@ class OfflinePlaybackTest {
                 compose.onNodeWithText("Download", substring = false).assertDoesNotExist()
                 compose.onNodeWithText("Next sample").assertDoesNotExist()
                 compose.onNodeWithContentDescription("Add to favorites").assertIsDisplayed()
-                compose.onNodeWithContentDescription("Add to autoplay").assertIsDisplayed()
+                compose.onNode(hasContentDescription("Add to autoplay") and hasText("Autoplay")).assertIsDisplayed()
                 compose.waitUntil(15_000) {
                     (store.watchHistory(account.key)[video.id]?.local?.seconds ?: 0.0) > 0
                 }

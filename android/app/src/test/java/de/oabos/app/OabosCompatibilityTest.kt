@@ -42,39 +42,28 @@ class OabosCompatibilityTest {
     }
 
     @Test
-    fun parsesModernFeedAndOfflineSnapshot() {
-        val card = """
-            <li class="feed-item" data-date="123" data-channel-id="c1" data-duration="450" data-views="1234">
-              <article class="video-card" data-video-id="abcdefghijk">
-                <h2 class="video-title">From the feed</h2>
-                <span class="channel-name">My channel</span>
-                <img class="video-thumbnail" src="/img/thumb.jpg">
-              </article>
-            </li>
-        """.trimIndent()
-        val html = """
-            <ul id="feedGrid">$card</ul>
-            <ul id="starredGrid">$card</ul>
-            <ul id="watchLaterGrid">$card</ul>
-            <input id="publicSubscriptionsToggle" type="checkbox" checked>
-            <script>
-              window.serverUserId="user";
-              window.subscriptions = [{"id":"c1","name":"My channel","youtube_id":"UC1"}];
-              window.feedPage = {"cursor":{"date":123,"id":"abcdefghijk"}};
-              window.channelGroups = [{"id":"g1","name":"Group","channels":["c1"]}];
-              window.serverWatchProgress = {"abcdefghijk":{"time":90,"duration":450,"timestamp":100}};
-              window.staleChannelIds = ["c1"];
-            </script>
-        """.trimIndent()
-        val feed = HtmlFeed.feed(html, "https://example.org/oabos/")
-        assertEquals("user", feed.userId)
-        assertEquals("https://example.org/img/thumb.jpg", feed.videos.single().thumbnail)
+    fun parsesApiFeedAndOfflineSnapshot() {
+        val response = JSONObject("""
+            {"api_version":1,"user":"1","videos":[{"id":"abcdefghijk","title":"From the API",
+              "channel":"My channel","channel_id":"c1","thumbnail":"https://example.org/thumb.jpg",
+              "date":123,"duration":450,"views":1234}],
+             "channels":[{"id":"c1","name":"My channel","youtube_id":"UC1"}],
+             "cursor":{"date":123,"id":"abcdefghijk"},
+             "groups":[{"id":"g1","name":"Group","channels":["c1"]}],
+             "progress":{"abcdefghijk":{"time":90,"duration":450,"timestamp":100}},
+             "stale":["c1"],"public":true,
+             "tv_queue":[{"id":"abcdefghijl","title":"On the TV","date":100}]}
+        """.trimIndent())
+        val feed = readApiFeed(response)
+        assertEquals("1", feed.userId)
+        assertEquals("From the API", feed.videos.single().title)
         assertEquals(450L, feed.videos.single().durationSeconds)
         assertEquals(1234L, feed.videos.single().views)
         assertEquals("UC1", feed.channels.single().youtubeId)
         assertEquals(Cursor(123, "abcdefghijk"), feed.cursor)
         assertEquals(listOf("c1"), feed.staleChannels)
         assertTrue(feed.publicSubscriptions)
+        assertEquals("abcdefghijl", feed.tvQueue.single().id)
         val offline = Feed.read(feed.json())
         assertEquals(feed.copy(progress = offline.progress), offline)
         assertEquals(90.0, Position.read(offline.progress.getJSONObject("abcdefghijk"))?.resume)
@@ -169,27 +158,14 @@ class OabosCompatibilityTest {
         assertEquals(3, progress.newVideos)
     }
 
-    @Test
-    fun parsesLegacyCardsAndEmptyProgress() {
-        val feed = HtmlFeed.feed("""
-            <ul class="sub-list"><li class="sub-item" onclick="removeFromFeed('c1')">
-              <span class="sub-name">Channel</span></li></ul>
-            <li class="item video-card" yt-id="abcdefghijk">
-              <h2 class="video-title">From the old feed</h2>
-              <img class="video-thumbnail" src="/placeholder.png" link="/real.jpg">
-            </li>
-            <script>window.serverUserId = "user"; window.serverWatchProgress = [];</script>
-        """.trimIndent(), "https://example.org/")
-        assertFalse(feed.modern)
-        assertNull(feed.cursor)
-        assertEquals("c1", feed.channels.single().id)
-        assertEquals("https://example.org/real.jpg", feed.videos.single().thumbnail)
-        assertEquals(0, feed.progress.length())
+    @Test(expected = IllegalArgumentException::class)
+    fun missingApiVersionIsNotAnEmptyFeed() {
+        readApiFeed(JSONObject("""{"user":"1","videos":[]}"""))
     }
 
-    @Test(expected = SessionExpired::class)
-    fun signInPageIsNotAnEmptyFeed() {
-        HtmlFeed.feed("<form class='login-form'></form>", "https://example.org/")
+    @Test(expected = IllegalArgumentException::class)
+    fun missingAccountIsNotAnEmptyFeed() {
+        readApiFeed(JSONObject("""{"api_version":1,"videos":[]}"""))
     }
 
     @Test

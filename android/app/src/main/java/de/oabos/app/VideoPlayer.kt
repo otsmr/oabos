@@ -61,6 +61,8 @@ internal fun VideoPlayer(
     onPlaying: (Boolean) -> Unit,
     onPlaybackControl: (((Boolean) -> Unit)?) -> Unit,
     modifier: Modifier = Modifier,
+    onSeekControl: (((Double) -> Unit)?) -> Unit = {},
+    remoteMode: Boolean = false,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -68,6 +70,7 @@ internal fun VideoPlayer(
     val notifyEnded by rememberUpdatedState(onEnded)
     val notifyPlaying by rememberUpdatedState(onPlaying)
     val registerControl by rememberUpdatedState(onPlaybackControl)
+    val registerSeek by rememberUpdatedState(onSeekControl)
     val stopPlayback by rememberUpdatedState(stopWhenDisposed)
     val activeSponsorSegments by rememberUpdatedState(sponsorSegments)
     val start = remember(video.id, file) { resume }
@@ -160,9 +163,17 @@ internal fun VideoPlayer(
                 web?.evaluateJavascript("window.$command && window.$command()", null)
             }
         }
+        if (player != null || web != null) registerSeek { delta ->
+            val seconds = player?.currentPosition?.div(1000.0) ?: sample?.seconds ?: start
+            val target = (seconds + delta).coerceIn(0.0, sample?.duration ?: Double.MAX_VALUE)
+            sample = sample?.copy(seconds = target)
+            if (player != null) player.seekTo((target * 1000).toLong())
+            else web?.evaluateJavascript("window.oabosSeekBy && window.oabosSeekBy($delta)", null)
+        }
         onDispose {
             player?.removeListener(observer)
             registerControl(null)
+            registerSeek(null)
         }
     }
 
@@ -219,11 +230,12 @@ internal fun VideoPlayer(
             AndroidView(
                 factory = {
                     PlayerView(it).apply {
+                        if (remoteMode) { isFocusable = false; descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS }
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         this.player = player
                     }
                 },
-                update = { it.useController = !inPip },
+                update = { it.useController = !inPip && !remoteMode },
                 onReset = null,
                 onRelease = { it.player = null },
                 modifier = Modifier.fillMaxSize(),
@@ -234,6 +246,7 @@ internal fun VideoPlayer(
             AndroidView(
                 factory = { viewContext ->
                     WebView(viewContext).apply {
+                        if (remoteMode) { isFocusable = false; isFocusableInTouchMode = false; descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS }
                         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT)
                         setBackgroundColor(AndroidColor.BLACK)
@@ -284,5 +297,7 @@ private fun playerHtml(packageName: String, id: String, position: Int) = """
         window.oabosPlay = () => { player?.playVideo?.(); };
         window.oabosPause = () => { player?.pauseVideo?.(); };
         window.oabosSeek = (seconds) => { player?.seekTo?.(seconds, true); };
+        window.oabosSeekBy = (delta) => { const time = player?.getCurrentTime?.();
+            if (Number.isFinite(time)) player?.seekTo?.(Math.max(0, Math.min(time + delta, player?.getDuration?.() || time + delta)), true); };
     </script><script src="https://www.youtube.com/iframe_api"></script></body></html>
 """.trimIndent()

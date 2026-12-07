@@ -1,4 +1,4 @@
-name: Server storage tests
+name: Server tests
 on:
   push:
   pull_request:
@@ -19,4 +19,4 @@ jobs:
             --mount "type=bind,src=$GITHUB_WORKSPACE/server/app,dst=/workspace/app,readonly" \
             --mount "type=bind,src=$GITHUB_WORKSPACE/server/tests,dst=/workspace/tests,readonly" \
             --workdir /workspace --env OABOS_FULL_DISK_DIR=/diskfull \
-            php:8.2-cli sh -c 'find app tests -name "*.php" -print0 | xargs -0 -n1 php -l && php tests/storage_test.php'
+            php:8.2-cli sh -c 'find app tests -name "*.php" -print0 | xargs -0 -n1 php -l && php tests/storage_test.php && php tests/app_api_test.php'

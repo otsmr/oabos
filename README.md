@@ -23,3 +23,11 @@ The app connects to an existing OAbos installation and supports:
 - Offline access to downloaded videos and audio, cached thumbnails, descriptions, and view counts.
 - Fullscreen playback, automatic Picture-in-Picture, and lock-screen playback controls for downloaded videos and audio.
 - Playback progress saved locally and synchronized with the server when connected.
+
+## Android TV
+
+Install `oabos-tv-release.apk` from GitHub Actions on your TV and enter your server's HTTPS address. The TV displays a pairing code and QR code. Approve it in the phone app under **Settings → Connect a TV**, on the website under **Settings → TV verbinden**, or by scanning the QR code with your phone and confirming on the website.
+
+Use **Watch on TV** in the phone app or the **TV** button on a website video to add it to your account's separate TV watch list. The TV refreshes the list automatically. Videos play inside OAbos using the same player and SponsorBlock logic as the phone app. SponsorBlock is enabled by default on a new TV installation; the remote controls playback and seeking.
+
+Deploy the updated server before installing the updated Android app. Both phone and TV use the JSON API at `api/app.php`; the website and older clients keep their existing endpoints. See the [API and TV guide](android/docs/IMPLEMENTATION.md#native-api-and-tv-pairing).

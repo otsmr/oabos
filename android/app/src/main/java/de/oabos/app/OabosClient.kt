@@ -12,8 +12,6 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Document
 
 internal val videoId = Regex("[A-Za-z0-9_-]{11}")
 
@@ -124,6 +122,7 @@ data class Feed(
     val modern: Boolean = true,
     val passkeys: List<AccountItem> = emptyList(),
     val resetAccounts: List<AccountItem> = emptyList(),
+    val tvQueue: List<Video> = emptyList(),
 ) {
     fun json() = JSONObject()
         .put("user", userId).put("videos", videos.videoJson()).put("channels", JSONArray(channels.map(Channel::json)))
@@ -133,6 +132,7 @@ data class Feed(
         .put("stale", JSONArray(staleChannels)).put("modern", modern)
         .put("passkeys", JSONArray(passkeys.map(AccountItem::json)))
         .put("resetAccounts", JSONArray(resetAccounts.map(AccountItem::json)))
+        .put("tv_queue", tvQueue.videoJson())
 
     companion object {
         fun read(value: JSONObject) = Feed(
@@ -144,6 +144,7 @@ data class Feed(
             value.optJSONArray("stale").strings(), value.optBoolean("modern", true),
             value.optJSONArray("passkeys").objects().map(AccountItem::read),
             value.optJSONArray("resetAccounts").objects().map(AccountItem::read),
+            value.optJSONArray("tv_queue").objects().map(Video::read),
         )
     }
 }
@@ -159,70 +160,14 @@ internal fun List<Video>.videoJson() = JSONArray(map(Video::json))
 internal fun JSONObject?.text(name: String): String =
     if (this == null || isNull(name)) "" else optString(name)
 
-object HtmlFeed {
-    fun cards(html: String, base: String): List<Video> = cards(Jsoup.parseBodyFragment(html, base))
-
-    private fun cards(element: org.jsoup.nodes.Element): List<Video> =
-        element.select("li.feed-item, li[yt-id]").mapNotNull { row ->
-            val id = row.attr("data-video-id").ifBlank { row.attr("yt-id") }
-                .ifBlank { row.selectFirst("[data-video-id]")?.attr("data-video-id").orEmpty() }
-            if (!videoId.matches(id)) return@mapNotNull null
-            val image = row.selectFirst(".video-thumbnail, img.thumb, .video-img img")
-            val thumb = image?.absUrl("data-src").orEmpty().ifBlank { image?.absUrl("link").orEmpty() }
-                .ifBlank { image?.absUrl("src").orEmpty() }
-            Video(
-                id, row.selectFirst(".video-title, .title")?.text().orEmpty(),
-                row.selectFirst(".channel-name, .channel")?.text().orEmpty(), row.attr("data-channel-id"),
-                thumb.ifBlank { "https://i.ytimg.com/vi/$id/hqdefault.jpg" },
-                row.attr("data-date").toLongOrNull() ?: 0,
-                row.selectFirst(".video-duration")?.text().orEmpty(),
-                row.attr("data-duration").toLongOrNull() ?: 0, row.attr("data-youtube-id"),
-                row.attr("data-views").toLongOrNull(),
-            )
-        }.distinctBy(Video::id)
-
-    fun variable(document: Document, name: String): Any? {
-        val assignment = Regex("(?<![A-Za-z0-9_$.])window\\.${Regex.escape(name)}\\s*=\\s*")
-        for (script in document.select("script:not([src])")) {
-            val data = script.data()
-            val start = assignment.find(data)?.range?.last?.plus(1) ?: continue
-            return JSONTokener(data.substring(start)).nextValue()
-        }
-        return null
+internal fun readApiFeed(value: JSONObject): Feed {
+    require(value.optInt("api_version") == 1 && value.text("user").isNotBlank()) {
+        "Update the OAbos server to use app API version 1."
     }
-
-    fun feed(html: String, server: String): Feed {
-        val document = Jsoup.parse(html, server)
-        val id = variable(document, "serverUserId")?.toString().orEmpty()
-        if (id.isBlank() || id == "null") {
-            if (document.selectFirst(".login-form, #authContainer") != null) throw SessionExpired()
-            throw IOException("The OAbos server did not return an account feed.")
-        }
-        val page = variable(document, "feedPage") as? JSONObject
-        val subscriptions = variable(document, "subscriptions") as? JSONArray
-        val channels = subscriptions.objects().map(Channel::read).ifEmpty {
-            document.select(".sub-list .sub-item").mapNotNull { item ->
-                val channelId = Regex("removeFromFeed\\('([^']+)'\\)").find(item.attr("onclick"))
-                    ?.groupValues?.get(1) ?: return@mapNotNull null
-                Channel(channelId, item.selectFirst(".sub-name")?.text().orEmpty())
-            }
-        }
-        val grid = document.selectFirst("#feedGrid, #feed")
-        return Feed(
-            id, grid?.let(::cards) ?: cards(document), channels, Cursor.read(page?.optJSONObject("cursor")),
-            variable(document, "serverWatchProgress") as? JSONObject ?: JSONObject(),
-            document.selectFirst("#starredGrid")?.let(::cards).orEmpty(),
-            document.selectFirst("#watchLaterGrid")?.let(::cards).orEmpty(),
-            (variable(document, "channelGroups") as? JSONArray).objects().map(ChannelGroup::read),
-            document.selectFirst("#publicSubscriptionsToggle")?.hasAttr("checked") == true,
-            (variable(document, "staleChannelIds") as? JSONArray).strings(), subscriptions != null,
-            (variable(document, "passkeys") as? JSONArray).objects().map(AccountItem::read),
-            document.select("#resetLinkForm select[name=user_id] option[value]").mapNotNull { option ->
-                option.attr("value").takeIf(String::isNotBlank)?.let { AccountItem(it, option.text()) }
-            },
-        )
-    }
+    return Feed.read(value)
 }
+
+class ApiHttpException(val status: Int, message: String) : IOException(message)
 
 class SessionExpired : IOException("Your server session expired. Sign in to reconnect.")
 
@@ -263,27 +208,23 @@ class OabosClient(server: String, initialCookies: List<String> = emptyList()) {
         val call = client.newCall(request.build())
         if (timeoutSeconds != null) call.timeout().timeout(timeoutSeconds, TimeUnit.SECONDS)
         return call.execute().use { response ->
-            if (response.code == 401 || response.code == 403) throw SessionExpired()
+            if (response.code == 401) throw SessionExpired()
             if (allowRedirect && response.code in 300..399) return@use ""
-            if (!response.isSuccessful) throw IOException("OAbos returned HTTP ${response.code}.")
-            response.body?.string() ?: throw IOException("The server returned an empty response.")
+            val body = response.body?.string() ?: throw IOException("The server returned an empty response.")
+            if (!response.isSuccessful) {
+                val message = runCatching { JSONObject(body).text("error") }.getOrNull()?.takeIf(String::isNotBlank)
+                    ?: "OAbos returned HTTP ${response.code}."
+                throw ApiHttpException(response.code, message)
+            }
+            body
         }
     }
 
     fun authenticate(fields: Map<String, String>) {
-        val result = request("index.php", fields + ("ajax" to "1"), allowRedirect = true).trim()
-        if (result.startsWith("{")) {
-            val json = JSONObject(result)
-            check(json.optBoolean("ok")) { json.optString("error", "Sign-in failed.") }
-        } else if (sessionCookies().isEmpty()) {
-            val message = Jsoup.parse(result).selectFirst(".auth-error-banner")?.text()
-            error(message ?: "Sign-in failed.")
-        }
+        check(api("authenticate", fields).optBoolean("ok")) { "Sign-in failed." }
     }
 
-    fun logout() {
-        request("index.php?action=logout", allowRedirect = true)
-    }
+    fun logout() { api("logout") }
 
     fun createResetLink(userId: String): String {
         val token = api("create_reset_link", mapOf("user_id" to userId)).text("token")
@@ -291,14 +232,24 @@ class OabosClient(server: String, initialCookies: List<String> = emptyList()) {
         return requireNotNull(base.resolve("index.php")).newBuilder().addQueryParameter("reset", token).build().toString()
     }
 
-    fun feed(): Feed = HtmlFeed.feed(request("index.php", allowRedirect = true).ifBlank {
-        throw SessionExpired()
-    }, url)
+    fun feed(): Feed = readApiFeed(api("bootstrap"))
+
+    fun approveTv(code: String) { api("device_approve", mapOf("user_code" to code)) }
+
+    fun startTvPairing(): JSONObject = api("device_start")
+
+    fun pollTvPairing(code: String, secret: String): JSONObject =
+        api("device_poll", mapOf("user_code" to code, "device_code" to secret))
+
+    fun tvQueue(): List<Video> = videos(api("tv_queue"))
+
+    fun pairingUrl(code: String): String = requireNotNull(base.resolve("pair.php")).newBuilder()
+        .addQueryParameter("code", code).build().toString()
 
     fun apiValue(type: String, fields: Map<String, String> = emptyMap(), timeoutSeconds: Long? = null): Any {
-        val result = request("api/public.php", fields + ("type" to type), allowRedirect = true,
+        val result = request("api/app.php", fields + ("type" to type),
             timeoutSeconds = timeoutSeconds).trim()
-        if (result.isEmpty() || result.startsWith("<")) throw SessionExpired()
+        if (result.isEmpty() || result.startsWith("<")) throw IOException("Update the OAbos server to use the app API.")
         val json = JSONTokener(result).nextValue()
         (json as? JSONObject)?.text("error")?.takeIf(String::isNotBlank)?.let { throw IOException(it) }
         return json
@@ -327,11 +278,11 @@ class OabosClient(server: String, initialCookies: List<String> = emptyList()) {
     }
 
     fun videos(result: JSONObject): List<Video> =
-        result.optJSONArray("videos").objects().flatMap { HtmlFeed.cards(it.optString("html"), url) }
+        result.optJSONArray("videos").objects().map(Video::read)
 
-    fun channelVideos(channel: Channel): List<Video> = HtmlFeed.cards(api(
+    fun channelVideos(channel: Channel): List<Video> = videos(api(
         "channel_videos", mapOf("youtube_id" to channel.youtubeId, "name" to channel.name),
-    ).optString("html"), url)
+    ))
 
     fun saveProgress(id: String, seconds: Double, duration: Double) {
         require(videoId.matches(id) && seconds.isFinite() && duration.isFinite() && duration > 0 && seconds >= 0)

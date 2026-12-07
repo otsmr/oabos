@@ -1,7 +1,7 @@
 <?php
 
 require_once __DIR__ . "/auth.php";
-$odmin = new \ODMIN\OAuth();
+$odmin = $odmin ?? new \ODMIN\OAuth();
 require_once __DIR__ . "/db.php";
 
 $odmin->init_session_from_cookie();
@@ -239,6 +239,10 @@ switch ((string) $_POST["type"]) {
                 }
             }
             $avatar_url = channel_avatar_url($yt_abo);
+            if (defined('OABOS_APP_API')) app_reply([
+                'failed' => $channel['failed'], 'count' => count($channel['videos']),
+                'videos' => array_map('app_video', array_slice(sort_feed($channel['videos']), 0, 15)),
+            ]);
             die(json_encode([
                 "failed" => $channel["failed"],
                 "count" => count($channel["videos"]),
@@ -270,6 +274,9 @@ switch ((string) $_POST["type"]) {
             "id" => (string) ($_POST["before_id"] ?? ""),
         ] : null;
         $page = feed_page(build_feed($yt_abos, false)["videos"], $before);
+        if (defined('OABOS_APP_API')) app_reply([
+            'cursor' => $page['cursor'], 'videos' => array_map('app_video', $page['videos']),
+        ]);
 
         $avatar_urls = [];
         foreach ($yt_abos as $yt_abo) {
@@ -473,6 +480,9 @@ switch ((string) $_POST["type"]) {
 
         $channel = load_channel_feed($yt_abo, new Cache(), [], true);
         $avatar_url = channel_avatar_url($yt_abo);
+        if (defined('OABOS_APP_API')) app_reply([
+            'failed' => $channel['failed'], 'videos' => array_map('app_video', sort_feed($channel['videos'])),
+        ]);
         die(json_encode([
             "failed" => $channel["failed"],
             "html" => implode("", array_map(function ($video) use ($avatar_url, $youtube_id) {

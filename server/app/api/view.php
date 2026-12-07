@@ -135,6 +135,7 @@ function render_video_card($item, $avatar_url = null) {
         </span>
     </button>
     <span class="card-actions">
+        <button type="button" class="card-action-btn clickable" data-tv-queue="<?php echo htmlspecialchars($item->id); ?>" aria-label="Zur TV-Watchlist hinzufügen" title="Zur TV-Watchlist hinzufügen">TV</button>
         <button type="button" class="card-action-btn watch-later-btn clickable" data-watch-later="<?php echo htmlspecialchars($item->id); ?>" aria-pressed="false" aria-label="Zu Autoplay hinzufügen" title="Zu Autoplay hinzufügen">
             <?php echo icon("playlist_add", 18); ?><?php echo icon("check", 18); ?>
         </button>
