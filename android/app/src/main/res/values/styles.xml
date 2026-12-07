@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">OAbos</string>
+    <color name="oabos_mark_background">#57CC99</color>
+    <color name="oabos_mark_ink">#04281A</color>
+    <color name="oabos_window">#0A0A0A</color>
+    <style name="Theme.Oabos" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/oabos_window</item>
+        <item name="android:statusBarColor">@color/oabos_window</item>
+        <item name="android:navigationBarColor">@color/oabos_window</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

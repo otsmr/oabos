@@ -1,0 +1,3 @@
+# Refreshes all subscribed feeds at 9:00 and 17:00 (TZ from the Dockerfile).
+# Runs as www-data so Apache can still read and replace the cache files.
+0 9,17 * * * root runuser -u www-data -- /usr/local/bin/php /var/www/html/cron/refresh_feeds.php > /proc/1/fd/1 2>/proc/1/fd/2

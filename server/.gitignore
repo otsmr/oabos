@@ -1,0 +1,16 @@
+
+/app/data/user/**/*
+/app/data/cache/**/*
+/app/data/*.json
+!/app/data/config.json
+/app/data/.lock
+/app/data/**/.tmp-*
+
+# Locally generated account recovery files and temporary passwords
+/recovery/
+
+config.php
+
+.DS_Store
+!.gitkeep
+!.htaccess

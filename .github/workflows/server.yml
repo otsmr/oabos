@@ -1,0 +1,22 @@
+name: Server storage tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check PHP syntax and test failed storage writes
+        run: |
+          docker run --rm --network none --read-only --user 65534:65534 \
+            --tmpfs /tmp:rw,noexec,nosuid,size=32m,mode=1777 \
+            --tmpfs /diskfull:rw,noexec,nosuid,size=1m,mode=1777 \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/server/app,dst=/workspace/app,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/server/tests,dst=/workspace/tests,readonly" \
+            --workdir /workspace --env OABOS_FULL_DISK_DIR=/diskfull \
+            php:8.2-cli sh -c 'find app tests -name "*.php" -print0 | xargs -0 -n1 php -l && php tests/storage_test.php'

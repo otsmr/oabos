@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <path android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/oabos_mark_ink" android:strokeWidth="52"
+        android:strokeLineCap="round" android:pathData="M400.9,217.2 A150,150 0,1 1,319.4,120.1" />
+    <path android:fillColor="@color/oabos_mark_ink"
+        android:pathData="M396.9,159.6 a26,26 0,1 1,-52,0 a26,26 0,1 1,52,0 M224,196.5 v119 a14,14 0,0 0,21.2,12 l95.6,-59.5 a14,14 0,0 0,0,-24 L245.2,184.5 a14,14 0,0 0,-21.2,12 z" />
+</vector>
