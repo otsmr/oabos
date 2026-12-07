@@ -3,7 +3,9 @@ require_once __DIR__ . '/api/auth.php';
 require_once __DIR__ . '/api/devices.php';
 
 header('Cache-Control: no-store');
-header('Referrer-Policy: no-referrer');
+// Form POSTs need their Origin header for the same-origin check below.
+// Keep referrers on this site only so pairing codes do not leak to other sites.
+header('Referrer-Policy: same-origin');
 header('X-Frame-Options: DENY');
 header("Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
 $error = '';

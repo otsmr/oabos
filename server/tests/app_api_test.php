@@ -60,7 +60,7 @@ $request = function (array $fields = [], array $cookies = [], string $path = '/a
     foreach ($http_response_header as $header) {
         if (preg_match('/^Set-Cookie: ([^=]+)=([^;]*)/i', $header, $match)) $cookies[$match[1]] = $match[2];
     }
-    return [(int) $status[1], json_decode($body, true), $cookies, $body];
+    return [(int) $status[1], json_decode($body, true), $cookies, $body, $http_response_header];
 };
 $checks = 0;
 $check = function (bool $condition, string $message) use (&$checks) { api_check($condition, $message); $checks++; };
@@ -130,19 +130,26 @@ try {
 
     [$status, $web_pairing] = $request(['type' => 'device_start']);
     $code = $web_pairing['user_code'];
-    [$status, $json, $web, $html] = $request([], [], '/pair.php?code=' . urlencode($code), 'GET');
+    [$status, $json, $web, $html, $headers] = $request([], [], '/pair.php?code=' . urlencode($code), 'GET');
     $check($status === 200 && isset($web['oabos_pair_csrf']), 'QR approval page did not create its CSRF token.');
+    $check(in_array('referrer-policy: same-origin', array_map('strtolower', $headers), true),
+        'QR approval page must preserve Origin on same-origin browser form submissions.');
     $stored = \OAbos\JsonStorage::read("$root/data/device_pairings.json");
     $key = hash('sha256', str_replace('-', '', $code));
     $check($stored[$key]['user_id'] === null, 'Opening a QR link silently approved the TV.');
-    [$status] = $request(['action' => 'approve', 'code' => $code], $web, '/pair.php');
+    [$status] = $request(['action' => 'approve', 'code' => $code], $web, '/pair.php', 'POST', ['Origin: http://' . $address]);
     $check($status === 403, 'Web approval accepted a missing CSRF token.');
+    foreach (['null', 'https://untrusted.example'] as $origin) {
+        [$status] = $request(['action' => 'login', 'username' => 'first', 'password' => 'first-password',
+            'code' => $code, 'csrf' => $web['oabos_pair_csrf']], $web, '/pair.php', 'POST', ['Origin: ' . $origin]);
+        $check($status === 403, 'QR browser login accepted an untrusted origin.');
+    }
     [$status, $json, $web, $html] = $request(['action' => 'login', 'username' => 'first', 'password' => 'first-password',
-        'code' => $code, 'csrf' => $web['oabos_pair_csrf']], $web, '/pair.php');
+        'code' => $code, 'csrf' => $web['oabos_pair_csrf']], $web, '/pair.php', 'POST', ['Origin: http://' . $address]);
     $check($status === 200 && isset($web['odmin_token']) && str_contains($html, 'Diesen TV verbinden'), 'QR browser login failed.');
     $stored = \OAbos\JsonStorage::read("$root/data/device_pairings.json");
     $check($stored[$key]['user_id'] === null, 'Browser login silently approved the TV.');
-    [$status, $json, $web, $html] = $request(['action' => 'approve', 'code' => $code, 'csrf' => $web['oabos_pair_csrf']], $web, '/pair.php');
+    [$status, $json, $web, $html] = $request(['action' => 'approve', 'code' => $code, 'csrf' => $web['oabos_pair_csrf']], $web, '/pair.php', 'POST', ['Origin: http://' . $address]);
     $check($status === 200 && str_contains($html, 'Dein TV ist verbunden'), 'Web confirmation did not approve the TV.');
     [$status, $json] = $request(['type' => 'device_poll', 'user_code' => $code, 'device_code' => $web_pairing['device_code']]);
     $check($status === 200 && $json['status'] === 'approved', 'QR-approved request did not complete.');
