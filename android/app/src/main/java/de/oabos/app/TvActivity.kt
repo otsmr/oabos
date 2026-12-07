@@ -8,12 +8,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,20 +20,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import coil.compose.AsyncImage
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.CancellationException
@@ -174,7 +166,10 @@ private fun TvScreen(model: TvViewModel) {
     var profileIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var discoveryChannel by remember { mutableStateOf<Channel?>(null) }
     var filter by rememberSaveable { mutableStateOf("") }
+    val gridState = rememberLazyGridState()
     val app = model.app
+    val online = context.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork != null
+    LaunchedEffect(tab, filter) { gridState.scrollToItem(0) }
     LaunchedEffect(model.server) { if (model.server.isNotBlank()) server = model.server }
     BackHandler(app.playing != null || settings || discoveryChannel != null || profileIndex != null || tab != "TV watch list") {
         when {
@@ -186,7 +181,7 @@ private fun TvScreen(model: TvViewModel) {
         }
     }
     if (app.playing != null) {
-        key(app.playing!!.storageId) { TvPlayerScreen(model, app.playing!!) }
+        key(app.playing!!.storageId) { TvPlayerScreen(app, app.playing!!) }
         return
     }
     if (settings && model.account != null) {
@@ -275,98 +270,20 @@ private fun TvScreen(model: TvViewModel) {
                 if (videos.isEmpty()) Text(if (tab == "TV watch list")
                     "Use Watch on TV in the phone app or the TV button on the website. Your list updates automatically."
                     else "No videos yet. Refresh your subscriptions in the phone app or on the website.")
-                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(videos, key = Video::storageId) { video ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            AsyncImage(video.thumbnail, null, Modifier.width(144.dp).height(81.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(video.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                                Text(video.channel, style = MaterialTheme.typography.bodyMedium)
-                            }
-                            TvButton("Play") {
-                                when (tab) {
-                                    "TV watch list" -> app.playOnTv(video)
-                                    "Downloads" -> app.downloadedVideo(video)?.let(app::playDownloaded)
-                                    else -> app.playFrom(video, videos)
-                                }
-                            }
-                            if (tab == "TV watch list") TvButton("Remove") { model.remove(video) }
-                        }
-                    }
-                    if (tab == "Feed" && model.feed?.cursor != null) item {
-                        TvButton("Load more", !model.busy) { app.next() }
-                    }
-                }
+                TvVideoGrid(
+                    videos, app, online && !model.busy && !app.expired,
+                    Modifier.weight(1f), state = gridState, highlightNew = tab == "Feed",
+                    onVideo = { video ->
+                        if (tab == "TV watch list") app.playOnTv(video) else app.playFrom(video, videos)
+                    },
+                    onRemove = if (tab == "TV watch list") model::remove else null,
+                    footer = if (tab == "Feed" && model.feed?.cursor != null) {
+                        { TvButton("Load more", !model.busy && !app.expired) { app.next() } }
+                    } else null,
+                )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun TvPlayerScreen(model: TvViewModel, video: Video) {
-    val app = model.app
-    val context = LocalContext.current
-    val account = app.account ?: return
-    val download = app.playbackFile ?: app.downloadedVideo(video)
-    val file = download?.let { app.downloads.media(account.key, it) }
-    val online = context.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork != null
-    val canPlay = file != null || (!app.downloadsOnly && online)
-    val segments = rememberSponsorSegments(context, account.key, video.id, app.sponsorBlockEnabled, canPlay, online)
-    val focus = remember { FocusRequester() }
-    var playing by remember { mutableStateOf(false) }
-    var control by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
-    var seek by remember { mutableStateOf<((Double) -> Unit)?>(null) }
-    var position by remember { mutableStateOf(app.history[video.storageId]?.local?.resume ?: 0.0) }
-    var duration by remember { mutableStateOf(0.0) }
-    LaunchedEffect(video.storageId, control != null) {
-        if (control != null) { withFrameNanos { }; focus.requestFocus() }
-    }
-    Column(Modifier.fillMaxSize().padding(20.dp).onPreviewKeyEvent { event ->
-        if (event.type != KeyEventType.KeyDown) false else when (event.key) {
-            Key.MediaPlayPause -> { control?.invoke(!playing); true }
-            Key.MediaPlay -> { control?.invoke(true); true }
-            Key.MediaPause -> { control?.invoke(false); true }
-            Key.MediaFastForward -> { seek?.invoke(10.0); true }
-            Key.MediaRewind -> { seek?.invoke(-10.0); true }
-            else -> false
-        }
-    }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.weight(1f).fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) false else when (event.key) {
-                Key.DirectionLeft -> { seek?.invoke(-10.0); true }
-                Key.DirectionRight -> { seek?.invoke(10.0); true }
-                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { control?.invoke(!playing); true }
-                else -> false
-            }
-        }.focusable().semantics { contentDescription = "Video player" }) {
-            if (canPlay) VideoPlayer(
-                video, file, app.history[video.storageId]?.local?.resume ?: 0.0, false, segments,
-                { app.playing?.let { it.storageId != video.storageId && app.downloadedVideo(it) == null } ?: true },
-                { seconds, length, sync -> position = seconds; duration = length; app.record(video, seconds, length, sync) },
-                { app.ended(video) }, { playing = it }, { control = it }, Modifier.fillMaxSize(),
-                onSeekControl = { seek = it }, remoteMode = true,
-            ) else Text("Download this video to watch offline.", Modifier.align(Alignment.Center))
-        }
-        LinearProgressIndicator(progress = { if (duration > 0) (position / duration).toFloat().coerceIn(0f, 1f) else 0f },
-            modifier = Modifier.fillMaxWidth())
-        Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { TvButton("Back") { app.closePlayer() } }
-            item { TvButton("−10 seconds", seek != null) { seek?.invoke(-10.0) } }
-            item { TvButton(if (playing) "Pause" else "Play", control != null) { control?.invoke(!playing) } }
-            item { TvButton("+10 seconds", seek != null) { seek?.invoke(10.0) } }
-            item { TvButton("Next", app.upcoming(video).isNotEmpty()) { app.upcoming(video).firstOrNull()?.let(app::playNext) } }
-            item { TvButton(if (app.sponsorBlockEnabled) "SponsorBlock on" else "SponsorBlock off") { app.updateSponsorBlock(!app.sponsorBlockEnabled) } }
-            if (!video.localOnly) item {
-                TvButton("Favorite", !app.busy && !app.expired) { app.favorite(video) }
-            }
-            if (download == null) item {
-                TvButton("Download", online) { app.queueDownloads(listOf(video)) {} }
-            }
-        }
-        Text("Left/right: seek · OK: play/pause · Down: controls", style = MaterialTheme.typography.bodySmall)
     }
 }
 

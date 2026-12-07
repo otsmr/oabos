@@ -63,10 +63,12 @@ internal fun VideoPlayer(
     modifier: Modifier = Modifier,
     onSeekControl: (((Double) -> Unit)?) -> Unit = {},
     remoteMode: Boolean = false,
+    onProgress: (seconds: Double, duration: Double) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val notifyPosition by rememberUpdatedState(onPosition)
+    val notifyProgress by rememberUpdatedState(onProgress)
     val notifyEnded by rememberUpdatedState(onEnded)
     val notifyPlaying by rememberUpdatedState(onPlaying)
     val registerControl by rememberUpdatedState(onPlaybackControl)
@@ -131,6 +133,7 @@ internal fun VideoPlayer(
         }
         val previous = sample
         sample = value
+        notifyProgress(value.seconds, value.duration)
         if (value.playing) started = true
         ticks++
         if (value.ended && started && !finished) {
@@ -167,6 +170,7 @@ internal fun VideoPlayer(
             val seconds = player?.currentPosition?.div(1000.0) ?: sample?.seconds ?: start
             val target = (seconds + delta).coerceIn(0.0, sample?.duration ?: Double.MAX_VALUE)
             sample = sample?.copy(seconds = target)
+            sample?.let { notifyProgress(target, it.duration) }
             if (player != null) player.seekTo((target * 1000).toLong())
             else web?.evaluateJavascript("window.oabosSeekBy && window.oabosSeekBy($delta)", null)
         }
@@ -256,26 +260,27 @@ internal fun VideoPlayer(
                         settings.allowContentAccess = false
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         settings.mediaPlaybackRequiresUserGesture = false
+                        YouTubePlaybackPolicy.install(this)
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                                 request.isForMainFrame
                         }
                         loadDataWithBaseURL("https://${context.packageName}/", playerHtml(
-                            context.packageName, video.id, start.toInt(),
+                            context.packageName, video.id, start.toInt(), remoteMode,
                         ), "text/html", "UTF-8", null)
                         web = this
                     }
                 },
                 onReset = null,
                 onRelease = { it.stopLoading(); it.destroy() },
-                modifier = Modifier.aspectRatio(16f / 9f),
+                modifier = if (remoteMode) Modifier.fillMaxSize() else Modifier.aspectRatio(16f / 9f),
             )
         }
         if (error.isNotEmpty()) Text(error, color = Color.White, modifier = Modifier.align(Alignment.Center))
     }
 }
 
-private fun playerHtml(packageName: String, id: String, position: Int) = """
+private fun playerHtml(packageName: String, id: String, position: Int, remoteMode: Boolean) = """
     <!doctype html>
     <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="strict-origin-when-cross-origin">
@@ -283,17 +288,33 @@ private fun playerHtml(packageName: String, id: String, position: Int) = """
     </head><body><div id="player"></div>
     <script>
         let player, playbackError = 0;
+        function disableCaptions(unload = true) {
+            try { player?.setOption?.('captions', 'track', {}); } catch (_) {}
+            if (unload) {
+                try { player?.unloadModule?.('captions'); } catch (_) {}
+            }
+        }
         function onYouTubeIframeAPIReady() {
             player = new YT.Player('player', {
                 host: 'https://www.youtube-nocookie.com',
                 videoId: '$id',
                 playerVars: {autoplay: 1, start: $position, playsinline: 1, rel: 0, fs: 0,
+                             hl: 'en', cc_load_policy: 0,
+                             controls: ${if (remoteMode) 0 else 1}, disablekb: ${if (remoteMode) 1 else 0},
                              origin: 'https://$packageName'},
-                events: {onError: event => { playbackError = event.data; }}
+                events: {
+                    onReady: () => disableCaptions(),
+                    onApiChange: () => disableCaptions(false),
+                    onStateChange: () => disableCaptions(),
+                    onError: event => { playbackError = event.data; }
+                }
             });
         }
-        window.oabosSample = () => [player?.getCurrentTime?.() ?? null, player?.getDuration?.() ?? null,
-                                    player?.getPlayerState?.() ?? -1, playbackError];
+        window.oabosSample = () => {
+            disableCaptions(false);
+            return [player?.getCurrentTime?.() ?? null, player?.getDuration?.() ?? null,
+                    player?.getPlayerState?.() ?? -1, playbackError];
+        };
         window.oabosPlay = () => { player?.playVideo?.(); };
         window.oabosPause = () => { player?.pauseVideo?.(); };
         window.oabosSeek = (seconds) => { player?.seekTo?.(seconds, true); };
