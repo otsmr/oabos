@@ -158,7 +158,7 @@ class TvActivity : ComponentActivity() {
     private val model by viewModels<TvViewModel>()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { OabosTheme { TvScreen(model) } }
+        setContent { OabosTheme { AppUpdateHost(allowPrompt = model.app.playing == null) { TvScreen(model) } } }
     }
     override fun onStart() { super.onStart(); model.startPolling() }
     override fun onStop() { model.stopPolling(); super.onStop() }
@@ -213,6 +213,7 @@ private fun TvScreen(model: TvViewModel) {
                     OutlinedTextField(server, { server = it }, label = { Text("HTTPS server address") }, singleLine = true,
                         modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth())
                     TvButton("Show pairing code", enabled = !model.busy && server.isNotBlank()) { model.pair(server) }
+                    TvButton("App updates") { context.startActivity(android.content.Intent(context, AppUpdateActivity::class.java)) }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(40.dp), verticalAlignment = Alignment.CenterVertically) {
                         QrImage(model.verificationUrl, 220.dp)

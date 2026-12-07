@@ -33,3 +33,16 @@ Install `oabos-tv-release.apk` from GitHub Actions on your TV and enter your ser
 Use **Watch on TV** in the phone app or the **TV** button on a website video to add it to your account's separate TV watch list. The TV refreshes the list automatically. Videos play inside OAbos using the same player and SponsorBlock logic as the phone app. SponsorBlock is enabled by default on a new TV installation; the remote controls playback and seeking.
 
 Deploy the updated server before installing the updated Android app. Both phone and TV use the JSON API at `api/app.php`; the website and older clients keep their existing endpoints. See the [API and TV guide](android/docs/IMPLEMENTATION.md#native-api-and-tv-pairing).
+
+## App updates
+
+Phone and TV check [GitHub Releases](https://github.com/otsmr/oabos/releases) automatically on startup and daily in the background. **Settings → App updates → Update now** downloads and verifies the correct APK, then opens Android's installer. The first update may require allowing OAbos to install apps; Android still asks you to confirm installation. Checks do not interrupt video playback. App updates also work before signing in.
+
+Install the first version containing this updater manually. To publish version `0.3.1`, commit and push the changes, then push a matching tag:
+
+```sh
+git tag v0.3.1
+git push origin v0.3.1
+```
+
+The Android workflow builds both signed APKs, creates a checksum manifest, and publishes them together as a GitHub Release. Configure the signing secrets first. For future releases, increase both `versionCode` and `versionName` in `android/app/build.gradle.kts` before pushing the matching version tag. See [update details](android/docs/IMPLEMENTATION.md#github-app-updates).

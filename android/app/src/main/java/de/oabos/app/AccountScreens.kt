@@ -47,6 +47,7 @@ internal fun Settings(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item { AppUpdateCard() }
             item {
                 SettingsCard("Account") {
                     ListItem(

@@ -1333,8 +1333,8 @@ html:not(.is-dragging-channel) .nav-group.is-empty[data-drop-group=""] {
     display: flex;
     align-items: center;
     gap: 12px;
-    margin-bottom: 16px;
-    padding-bottom: 16px;
+    margin-bottom: 20px;
+    padding-bottom: 20px;
     border-bottom: 1px solid var(--border-color);
 }
 
@@ -1350,6 +1350,55 @@ html:not(.is-dragging-channel) .nav-group.is-empty[data-drop-group=""] {
     justify-content: space-between;
     gap: 16px;
     cursor: pointer;
+}
+
+.settings-options {
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    background: var(--bg-surface);
+}
+
+.settings-options > .settings-row {
+    padding: 16px;
+}
+
+.settings-options > .settings-row + .settings-row {
+    border-top: 1px solid var(--border-color);
+}
+
+.settings-copy {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.settings-link,
+.settings-link:visited {
+    align-items: center;
+    gap: 12px;
+    color: var(--text-primary);
+    text-decoration: none;
+}
+
+.settings-link:hover {
+    background: var(--bg-surface-hover);
+}
+
+.settings-link:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+}
+
+.settings-option-icon,
+.settings-link-arrow {
+    display: flex;
+    flex-shrink: 0;
+    color: var(--text-secondary);
+}
+
+.settings-link-arrow {
+    transform: rotate(-90deg);
 }
 
 .settings-label {
@@ -1405,10 +1454,22 @@ html:not(.is-dragging-channel) .nav-group.is-empty[data-drop-group=""] {
     outline-offset: 2px;
 }
 
-/* The settings grow with the security and admin sections, so they scroll */
+/* Keep the header visible while longer settings scroll inside the dialog. */
+#settingsModal .modal-card {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 40px);
+}
+
+#settingsModal .modal-header {
+    flex-shrink: 0;
+}
+
 #settingsModal .modal-body {
-    max-height: calc(100dvh - 120px);
+    min-height: 0;
+    padding-top: 16px;
     overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .settings-section {

@@ -6,6 +6,11 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 
 class OabosApplication : Application(), ImageLoaderFactory {
+    override fun onCreate() {
+        super.onCreate()
+        AppUpdates.schedule(this)
+    }
+
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .respectCacheHeaders(false)
         .diskCache {

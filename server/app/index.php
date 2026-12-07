@@ -129,7 +129,7 @@ if (!$show_auth) {
     <link rel="icon" type="image/svg+xml" href="img/logo.svg">
     <link rel="alternate icon" type="image/png" href="img/logo.png">
     <link rel="stylesheet" href="own.css?v=2.11.0">
-    <link rel="stylesheet" href="style.css?v=2.11.0">
+    <link rel="stylesheet" href="style.css?v=2.11.1">
     <script>
         // Applied before the first paint, so a resized sidebar does not jump
         try {
@@ -646,17 +646,23 @@ if (!$show_auth) {
                         <p class="settings-hint"><?php echo count($yt_abos) === 1 ? "1 Kanal abonniert" : count($yt_abos) . " Kanäle abonniert"; ?></p>
                     </div>
                 </div>
-                <a class="settings-row clickable" href="pair.php">
-                    <span><span class="settings-label">TV verbinden</span>
-                    <span class="settings-hint">Den Code vom TV eingeben oder den QR-Code am TV scannen.</span></span>
-                </a>
-                <label class="settings-row">
-                    <span>
-                        <span class="settings-label">Abos öffentlich</span>
-                        <span class="settings-hint">Andere sehen unter „Entdecken“, welche Kanäle du abonniert hast und wie du sie gruppierst. Verlauf, Autoplay und Favoriten bleiben privat.</span>
-                    </span>
-                    <input type="checkbox" class="switch" id="publicSubscriptionsToggle" role="switch" <?php echo $settings["public_subscriptions"] ? "checked" : ""; ?>>
-                </label>
+                <div class="settings-options">
+                    <a class="settings-row settings-link clickable" href="pair.php">
+                        <span class="settings-option-icon" aria-hidden="true"><?php echo icon("tv"); ?></span>
+                        <span class="settings-copy">
+                            <span class="settings-label">TV verbinden</span>
+                            <span class="settings-hint">Code vom TV eingeben oder QR-Code scannen.</span>
+                        </span>
+                        <span class="settings-link-arrow" aria-hidden="true"><?php echo icon("chevron_down"); ?></span>
+                    </a>
+                    <label class="settings-row">
+                        <span class="settings-copy">
+                            <span class="settings-label" id="publicSubscriptionsLabel">Abos öffentlich</span>
+                            <span class="settings-hint" id="publicSubscriptionsHint">Deine Kanäle und Gruppen sind unter „Entdecken“ sichtbar. Verlauf, Autoplay und Favoriten bleiben privat.</span>
+                        </span>
+                        <input type="checkbox" class="switch" id="publicSubscriptionsToggle" role="switch" aria-labelledby="publicSubscriptionsLabel" aria-describedby="publicSubscriptionsHint" <?php echo $settings["public_subscriptions"] ? "checked" : ""; ?>>
+                    </label>
+                </div>
                 <div id="settingsError" class="modal-error-message" hidden>Speichern fehlgeschlagen. Bitte versuche es erneut.</div>
 
                 <section class="settings-section">

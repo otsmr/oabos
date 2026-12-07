@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             OabosTheme {
+                AppUpdateHost(allowPrompt = model.controller.playing == null) {
                 Surface(Modifier.fillMaxSize().graphicsLayer {
                     val progress = backProgress.value
                     scaleX = 1f - .07f * progress
@@ -155,6 +156,7 @@ class MainActivity : ComponentActivity() {
                     alpha = 1f - .16f * progress
                 }, color = MaterialTheme.colorScheme.background) {
                     App(model.controller)
+                }
                 }
             }
         }
@@ -768,6 +770,7 @@ private fun online(): Boolean {
 
 @Composable
 private fun SignIn(app: AppController, account: Account?, online: Boolean, onBack: () -> Unit, openUrl: (String) -> Unit) {
+    val context = LocalContext.current
     var server by rememberSaveable(account?.server) { mutableStateOf(account?.server ?: "https://oabos.de") }
     var username by rememberSaveable(account?.username) { mutableStateOf(account?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
@@ -835,6 +838,7 @@ private fun SignIn(app: AppController, account: Account?, online: Boolean, onBac
                     Text("Open OAbos website")
                 }
                 if (account != null) ActionButton(onClick = onBack) { Text("Back to library") }
+                ActionButton(onClick = { context.startActivity(Intent(context, AppUpdateActivity::class.java)) }) { Text("App updates") }
             }
         }
     }
