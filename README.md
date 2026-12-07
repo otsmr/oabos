@@ -8,8 +8,10 @@ From the repository root:
 
 ```sh
 cd server
-docker compose up
+docker compose up --build
 ```
+
+After updating the server, run the same command to rebuild the image with any new PHP extensions.
 
 The website runs at `http://localhost:8080`. Registration needs the invite token from `server/app/data/config.json`. For access from the Android app, expose the server over HTTPS.
 

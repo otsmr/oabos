@@ -3,12 +3,12 @@ FROM php:apache
 ARG TZ=Europe/Berlin
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends cron tzdata \
+    && apt-get install -y --no-install-recommends cron tzdata libonig-dev \
     && rm -rf /var/lib/apt/lists/* \
     && ln -sf /usr/share/zoneinfo/$TZ /etc/localtime \
     && echo $TZ > /etc/timezone
 
-RUN docker-php-ext-install pdo pdo_mysql
+RUN docker-php-ext-install pdo pdo_mysql mbstring
 
 # Enable mod_rewrite for images with apache
 RUN if command -v a2enmod >/dev/null 2>&1; then \
