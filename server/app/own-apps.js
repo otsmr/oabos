@@ -25,7 +25,7 @@
     { id: "oabos", name: "OAbos", url: "https://oabos.de/", icon: "oabos.svg" },
     { id: "ofridge", name: "oFridge", url: "https://fridge.oproj.de/", icon: "ofridge.png" },
     { id: "osend", name: "OSend", url: "https://osend.de/", icon: "osend.png" },
-    { id: "osurl", name: "OwnShortUrl", url: "https://osurl.de/", icon: "osurl.png" },
+    { id: "osurl", name: "osurl", url: "https://osurl.de/", icon: "osurl.svg" },
     { id: "pangolin", name: "Pangolin", url: "https://pangolin.oproj.de/", icon: "pangolin.png" },
     { id: "paperless-ngx", name: "Paperless", url: "https://odocs.de/", icon: "paperless-ngx.png" },
     { id: "postfalcon", name: "Postfalcon", url: "https://social.oproj.de/", icon: "postfalcon.svg" },
