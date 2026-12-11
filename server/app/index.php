@@ -129,7 +129,7 @@ if (!$show_auth) {
     <link rel="icon" type="image/svg+xml" href="img/logo.svg">
     <link rel="alternate icon" type="image/png" href="img/logo.png">
     <link rel="stylesheet" href="own.css?v=2.11.0">
-    <link rel="stylesheet" href="style.css?v=2.11.1">
+    <link rel="stylesheet" href="style.css?v=2.11.2">
     <script>
         // Applied before the first paint, so a resized sidebar does not jump
         try {
@@ -279,6 +279,7 @@ if (!$show_auth) {
             <div class="sheet-handle" aria-hidden="true"></div>
 
             <div class="sidebar-top">
+                <button type="button" class="icon-btn clickable" data-own-apps aria-label="Apps"></button>
                 <a class="brand clickable" href="index.php">
                     <img class="brand-logo" src="img/logo.svg" alt="">
                     <span>OwnAbo</span>
@@ -353,6 +354,7 @@ if (!$show_auth) {
         <main class="content-area">
             <header class="app-header" id="appHeader">
                 <div class="app-bar">
+                    <button type="button" class="icon-btn clickable app-bar-mobile-only" data-own-apps aria-label="Apps"></button>
                     <a class="brand clickable" href="index.php">
                         <img class="brand-logo" src="img/logo.svg" alt="">
                         <span>OwnAbo</span>
@@ -778,6 +780,7 @@ if (!$show_auth) {
         </script>
     <?php endif; ?>
     <script src="main.js?v=2.11.0" defer></script>
+    <script src="own-apps.js?v=1.0.0" defer></script>
 
 </body>
 </html>

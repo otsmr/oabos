@@ -133,7 +133,10 @@ svg {
 }
 
 .sidebar-top {
-    padding: calc(20px + var(--safe-top)) 20px 16px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: calc(20px + var(--safe-top)) 20px 16px 12px;
 }
 
 /* Views above the channel list (Entdecken) */
