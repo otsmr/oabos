@@ -305,8 +305,45 @@ const starredGrid = document.getElementById("starredGrid");
 const feedMore = document.getElementById("feedMore");
 const channelCursors = new Map(subscriptions.map(channel => [channel.id, window.feedPage?.cursor ?? null]));
 const channelCounts = { ...(window.feedPage?.counts || {}) };
+const watchedVideos = new Set(window.serverWatched || []);
 let feedPageLoading = false;
 let feedPageRetryAt = 0;
+
+function hideWatchedVideos(ids) {
+    for (const id of ids) {
+        if (watchedVideos.has(id)) continue;
+        watchedVideos.add(id);
+        const channel = feedGrid && findCard(id, feedGrid)?.closest(".feed-item")?.dataset.channelId;
+        if (channelCounts[channel] > 0) channelCounts[channel]--;
+    }
+    applyFilter();
+    if (currentFilter === "explore") updateExploreVideoCount();
+}
+
+async function syncWatchedVideos() {
+    if (!window.serverUserId || document.hidden) return;
+    try {
+        const response = await postApi("get_watched", {});
+        if (!response.ok) return;
+        const data = await response.json();
+        if (Array.isArray(data.ids)) hideWatchedVideos(data.ids);
+    } catch (error) {
+        console.error("Error syncing watched videos", error);
+    }
+}
+
+document.addEventListener("visibilitychange", syncWatchedVideos);
+
+function markWatched(videoID) {
+    if (!videoID || watchedVideos.has(videoID)) return;
+    fetch('/api/public.php', {
+        method: 'POST',
+        body: new URLSearchParams({ type: 'mark_watched', ids: videoID }),
+        keepalive: true
+    }).then(response => response.json()).then(data => {
+        if (data.ok === true) hideWatchedVideos([videoID]);
+    }).catch(error => console.error("Error saving watched video", error));
+}
 
 // Feed order is newest first, videos with the same date by id descending (sort_feed on the server)
 function isOlder(a, b) {
@@ -426,6 +463,7 @@ function createPlayerMessageListener(iframe) {
         if (playerSwitching || endHandledFor === activeVideoID) return;
         const videoID = activeVideoID;
         endHandledFor = videoID;
+        markWatched(videoID);
         // Leave the message handler before the next video gets loaded
         setTimeout(() => playNextFromWatchLater(videoID), 0);
     }
@@ -1240,8 +1278,9 @@ function applyFilter() {
 
     let visibleCount = 0;
     feedGrid.querySelectorAll(".feed-item").forEach(item => {
-        item.hidden = (channels !== null && !channels.has(item.dataset.channelId))
-            || (cursor !== null && isOlder(feedItemPosition(item), cursor));
+        const position = feedItemPosition(item);
+        item.hidden = watchedVideos.has(position.id) || (channels !== null && !channels.has(item.dataset.channelId))
+            || (cursor !== null && isOlder(position, cursor));
         if (!item.hidden) visibleCount++;
     });
     if (list) visibleCount = list.querySelectorAll(".feed-item").length;
@@ -1253,7 +1292,8 @@ function applyFilter() {
     starredGrid.hidden = list !== starredGrid;
     document.getElementById("watchLaterEmpty").hidden = list !== watchLaterGrid || visibleCount > 0;
     document.getElementById("starredEmpty").hidden = list !== starredGrid || visibleCount > 0;
-    document.getElementById("feedEmpty").hidden = !!list || !!feedGrid.querySelector(".feed-item, .feed-skeleton");
+    document.getElementById("feedEmpty").hidden = !!list || channels !== null || visibleCount > 0 ||
+        cursor !== null || !!feedGrid.querySelector(".feed-skeleton");
     document.getElementById("channelFeedEmpty").hidden = !!list || channels === null || visibleCount > 0 || feedLoading || cursor !== null;
     if (feedCount) feedCount.textContent = totalCount === 1 ? "1 Video" : `${totalCount.toLocaleString("de-DE")} Videos`;
     if (feedMore) feedMore.hidden = !!list || cursor === null;
@@ -1756,12 +1796,27 @@ function createExploreGroups(profile, subscribed) {
     return sections;
 }
 
+function updateExploreVideoCount() {
+    let videoCount = 0;
+    for (const item of exploreVideos.querySelectorAll(".feed-item")) {
+        item.hidden = watchedVideos.has(item.querySelector(".video-card").dataset.videoId);
+        if (!item.hidden) videoCount++;
+    }
+    if (exploreChannel) {
+        $("#exploreChannelMeta").textContent = exploreVideosLoading ? "" : countText(videoCount, "Video", "Videos");
+        $("#exploreVideosLoading").hidden = !exploreVideosLoading;
+        $("#exploreVideosEmpty").hidden = exploreVideosLoading || videoCount > 0;
+        if (currentFilter === "explore" && feedCount) {
+            feedCount.textContent = exploreVideosLoading ? "" : countText(videoCount, "Video", "Videos");
+        }
+    }
+}
+
 function renderExplore() {
     if (!exploreView) return;
     const subscribed = new Set(subscriptions.map(channel => channel.youtube_id));
     const profile = exploreProfiles[exploreSelected] || null;
     const channel = profile ? exploreChannel : null;
-    const videoCount = exploreVideos.querySelectorAll(".feed-item").length;
 
     $("#exploreLoading").hidden = !exploreLoading;
     $("#exploreEmpty").hidden = exploreLoading || exploreProfiles.length > 0;
@@ -1789,18 +1844,15 @@ function renderExplore() {
         $("#exploreChannelSubscribe").replaceWith(subscribe);
         $("#exploreChannelBackLabel").textContent = profile.name;
         $("#exploreChannelName").textContent = channel.name;
-        $("#exploreChannelMeta").textContent = exploreVideosLoading ? "" : countText(videoCount, "Video", "Videos");
-        $("#exploreVideosLoading").hidden = !exploreVideosLoading;
-        $("#exploreVideosEmpty").hidden = exploreVideosLoading || videoCount > 0;
     }
 
     if (currentFilter === "explore") {
         if (feedTitle) feedTitle.textContent = channel ? channel.name : profile ? profile.name : "Entdecken";
-        if (feedCount) feedCount.textContent = exploreLoading || (channel && exploreVideosLoading) ? ""
-            : channel ? countText(videoCount, "Video", "Videos")
+        if (feedCount && !channel) feedCount.textContent = exploreLoading ? ""
             : profile ? countText(profile.channels.length, "Kanal", "Kanäle")
             : countText(exploreProfiles.length, "Profil", "Profile");
     }
+    if (channel) updateExploreVideoCount();
 }
 
 async function loadExplore() {
@@ -2138,6 +2190,7 @@ function mergeChannelVideos(videos, markNew = true) {
     const template = document.createElement("template");
     let added = 0;
     for (const video of videos) {
+        if (watchedVideos.has(video.id)) continue;
         template.innerHTML = video.html.trim();
         const item = template.content.firstElementChild;
         // Cards already shown only take the new view count

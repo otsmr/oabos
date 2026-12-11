@@ -24,6 +24,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     private val store = AppStore.get(context)
     private val network = context.getSystemService(ConnectivityManager::class.java)
     private var detailsJob: Job? = null
+    private var channelJob: Job? = null
     private var durationJob: Job? = null
     private val queuedDurations = linkedSetOf<String>()
     private val requestedDurations = mutableSetOf<String>()
@@ -115,6 +116,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
             val merged = merge(saved, fresh)
             store.saveFeed(saved.key, merged)
             store.applyProgress(saved.key, fresh.progress, merged.videos + merged.favorites + merged.queue)
+            store.applyWatched(saved.key, fresh.watched, merged.videos + merged.favorites + merged.queue + merged.tvQueue)
             sessions.save(saved)
             saved to merged
         }
@@ -145,6 +147,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
                 if (fresh.userId != saved.userId) throw SessionExpired()
                 val merged = merge(saved, fresh)
                 store.saveFeed(saved.key, merged)
+                store.applyWatched(saved.key, fresh.watched, merged.videos + merged.favorites + merged.queue + merged.tvQueue)
                 val cookies = client.sessionCookies()
                 val updated = if (cookies.isNotEmpty() && cookies != saved.cookies) saved.copy(cookies = cookies) else saved
                 if (updated != saved) sessions.save(updated)
@@ -152,6 +155,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
             }
             account = refreshed
             expired = false
+            updateLocal()
             val added = showFeed(fresh, highlight = feed != null)
             ProgressSync.request(context)
             refreshChannels(refreshed, if (force) fresh.channels.map(Channel::id) else fresh.staleChannels, force, added)
@@ -228,7 +232,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     }
 
     private fun showFeed(value: Feed?, highlight: Boolean): Int {
-        val found = feedSession.observe(value?.videos.orEmpty(), highlight)
+        val found = feedSession.observe(value?.videos.orEmpty(), highlight).filterNot { history[it]?.watched == true }
         if (found.isNotEmpty()) newVideoIds = newVideoIds + found
         feed = value
         return found.size
@@ -254,35 +258,30 @@ class AppController(private val context: Context, private val scope: CoroutineSc
         setFeed(saved, current.copy(videos = sortVideos(current.videos + videos), cursor = next.takeUnless { it == cursor }))
     }
 
-    fun favorite(video: Video) = task {
-        if (video.localOnly) return@task
+    fun favorite(video: Video) = setFavorites(listOf(video), null)
+
+    fun setFavorites(videos: List<Video>, add: Boolean?) = changeVideoList(
+        videos, add, Feed::favorites, { current, list -> current.copy(favorites = list) },
+        { client, current, video, enabled ->
+            if (current.modern) client.api(if (enabled) "star" else "unstar", videoFields(video))
+        },
+        prepend = true,
+    )
+
+    fun toggleQueue(video: Video) = setQueued(listOf(video), null)
+
+    fun setQueued(videos: List<Video>, add: Boolean?) = task {
         val saved = account ?: return@task
         val current = feed ?: return@task
-        val exists = current.favorites.any { it.id == video.id }
-        if (current.modern) withContext(Dispatchers.IO) {
-            val client = saved.client()
-            if (exists) client.api("unstar", mapOf("id" to video.id))
-            else client.api("star", mapOf(
-                "id" to video.id, "title" to video.title, "channel" to video.channel,
-                "channel_id" to video.channelId, "youtube_id" to video.youtubeId, "date" to video.date.toString(),
-                "duration" to video.durationSeconds.takeIf { it > 0 }?.toString().orEmpty(),
-                "views" to video.views?.toString().orEmpty(),
-            ))
-        }
-        setFeed(saved, current.copy(favorites = if (exists) current.favorites.filterNot { it.id == video.id }
-            else listOf(video) + current.favorites))
-    }
-
-    fun toggleQueue(video: Video) {
-        if (video.localOnly) return
-        val current = feed ?: return
-        val list = if (current.queue.any { it.id == video.id }) current.queue.filterNot { it.id == video.id }
-            else current.queue + video
-        task {
-            saveQueue(list)
-            val saved = account ?: return@task
-            withContext(Dispatchers.IO) { store.clearCompletedQueueItems(saved.key, setOf(video.id)) }
-        }
+        val candidates = videos.filterNot(Video::localOnly).distinctBy(Video::id)
+        val queued = current.queue.map(Video::id).toSet()
+        val added = candidates.filter { it.id !in queued && add != false }
+        val removed = candidates.filter { it.id in queued && add != true }.map(Video::id).toSet()
+        if (added.isEmpty() && removed.isEmpty()) return@task
+        val updated = current.queue.filterNot { it.id in removed } + added
+        check(updated.size <= 500) { "Autoplay can hold up to 500 videos." }
+        saveQueue(updated)
+        withContext(Dispatchers.IO) { store.clearCompletedQueueItems(saved.key, added.map(Video::id).toSet()) }
     }
 
     fun approveTv(code: String, success: () -> Unit) = task {
@@ -297,22 +296,49 @@ class AppController(private val context: Context, private val scope: CoroutineSc
         if (account?.key == saved.key) feed?.let { setFeed(saved, it.copy(tvQueue = videos)) }
     }
 
-    fun toggleTvQueue(video: Video) = task {
-        if (video.localOnly) return@task
+    fun toggleTvQueue(video: Video) = setTvQueue(listOf(video), null)
+
+    fun setTvQueue(videos: List<Video>, add: Boolean?) = changeVideoList(
+        videos, add, Feed::tvQueue, { current, list -> current.copy(tvQueue = list) },
+        { client, _, video, enabled ->
+            client.api(if (enabled) "tv_queue_add" else "tv_queue_remove", videoFields(video))
+        },
+    )
+
+    private fun changeVideoList(
+        videos: List<Video>, add: Boolean?, getList: (Feed) -> List<Video>, replace: (Feed, List<Video>) -> Feed,
+        send: (OabosClient, Feed, Video, Boolean) -> Unit, prepend: Boolean = false,
+    ) = task {
         val saved = account ?: return@task
         val current = feed ?: return@task
-        val exists = current.tvQueue.any { it.id == video.id }
-        withContext(Dispatchers.IO) {
-            saved.client().api(if (exists) "tv_queue_remove" else "tv_queue_add", mapOf(
-                "id" to video.id, "title" to video.title, "channel" to video.channel,
-                "channel_id" to video.channelId, "youtube_id" to video.youtubeId,
-                "date" to video.date.toString(), "duration" to video.durationSeconds.toString(),
-                "views" to video.views?.toString().orEmpty(),
-            ))
+        val initial = getList(current)
+        val existing = initial.map(Video::id).toSet()
+        val client = saved.client()
+        val changes = mutableListOf<Pair<Video, Boolean>>()
+        try {
+            for (video in videos.filterNot(Video::localOnly).distinctBy(Video::id)) {
+                val exists = video.id in existing
+                val enabled = add ?: !exists
+                if (enabled == exists) continue
+                withContext(Dispatchers.IO) { send(client, current, video, enabled) }
+                changes += video to enabled
+            }
+        } finally {
+            val latest = feed
+            if (changes.isNotEmpty() && account?.key == saved.key && latest != null) {
+                val changed = changes.map { it.first.id }.toSet()
+                val keep = getList(latest).filterNot { it.id in changed }
+                val additions = changes.filter { it.second }.map { it.first }
+                setFeed(saved, replace(latest, if (prepend) additions.reversed() + keep else keep + additions))
+            }
         }
-        setFeed(saved, current.copy(tvQueue = if (exists) current.tvQueue.filterNot { it.id == video.id }
-            else current.tvQueue + video))
     }
+
+    private fun videoFields(video: Video) = mapOf(
+        "id" to video.id, "title" to video.title, "channel" to video.channel,
+        "channel_id" to video.channelId, "youtube_id" to video.youtubeId, "date" to video.date.toString(),
+        "duration" to video.durationSeconds.toString(), "views" to video.views?.toString().orEmpty(),
+    )
 
     fun setQueue(videos: List<Video>) = task { saveQueue(videos) }
 
@@ -322,7 +348,9 @@ class AppController(private val context: Context, private val scope: CoroutineSc
         if (current.modern) withContext(Dispatchers.IO) {
             saved.client().api("save_watch_later", mapOf("items" to videos.videoJson().toString()))
         }
-        setFeed(saved, current.copy(queue = videos))
+        val latest = feed ?: current
+        val completedDuringSave = current.queue.map(Video::id).toSet() - latest.queue.map(Video::id).toSet()
+        setFeed(saved, latest.copy(queue = videos.filterNot { it.id in completedDuringSave }))
     }
 
     fun subscribe(url: String) = mutate("add", mapOf("url" to url.trim()))
@@ -382,13 +410,28 @@ class AppController(private val context: Context, private val scope: CoroutineSc
         }
     }
 
-    fun explore(channel: Channel) = task {
-        val saved = account ?: return@task
-        exploreVideos = withContext(Dispatchers.IO) { store.readChannel(saved.key, channel.youtubeId) }.orEmpty()
-        exploreVideos = withContext(Dispatchers.IO) {
-            val found = saved.client().channelVideos(channel)
-            store.saveChannel(saved.key, channel.youtubeId, found)
-            found
+    fun explore(channel: Channel) {
+        val saved = account ?: return
+        channelJob?.cancel()
+        val subscribedVideos = feed?.videos.orEmpty().filter {
+            (channel.id.isNotBlank() && it.channelId == channel.id) || it.youtubeId == channel.youtubeId
+        }
+        exploreVideos = subscribedVideos
+        channelJob = scope.launch {
+            val cached = withContext(Dispatchers.IO) { store.readChannel(saved.key, channel.youtubeId) }.orEmpty()
+            exploreVideos = sortVideos(cached + subscribedVideos)
+            if (network.activeNetwork == null || expired) return@launch
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    saved.client().channelVideos(channel).also { store.saveChannel(saved.key, channel.youtubeId, it) }
+                }
+                exploreVideos = sortVideos(found + subscribedVideos)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is SessionExpired) expired = true
+                issue = explanation(e)
+            }
         }
     }
 
@@ -479,13 +522,10 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     }
 
     fun upcoming(video: Video): List<Video> {
-        val queue = when {
-            downloadsOnly -> emptyList()
-            tvPlayback -> feed?.tvQueue.orEmpty()
-            else -> feed?.queue.orEmpty()
-        }
+        val queue = if (tvPlayback) feed?.tvQueue.orEmpty() else feed?.queue.orEmpty()
         return upcomingVideos(video.id, queue, playbackList).filter {
-            it.id !in playedVideos && (!downloadsOnly || downloadedVideo(it) != null)
+            it.id !in playedVideos && (!downloadsOnly || downloadedVideo(it) != null) &&
+                (it in queue || !isWatched(it) || downloadsOnly || tvPlayback)
         }
     }
 
@@ -536,8 +576,12 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     fun ended(video: Video) {
         if (playing?.storageId != video.storageId) return
         val saved = account ?: return
-        val next = upcoming(video).firstOrNull()
+        markWatched(listOf(video))
         val current = feed
+        val queue = current?.queue.orEmpty()
+        val next = videosAfter(video.id, queue).firstOrNull {
+            it.id !in playedVideos && (downloadedVideo(it) != null || (!downloadsOnly && network.activeNetwork != null))
+        }
         if (tvPlayback) {
             scope.launch {
                 try {
@@ -546,15 +590,29 @@ class AppController(private val context: Context, private val scope: CoroutineSc
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { issue = explanation(e) }
             }
-            if (next != null) playNext(next) else closePlayer()
-            return
         }
-        if (!downloadsOnly && !video.localOnly && current != null && current.queue.any { it.id == video.id }) {
+        if (!video.localOnly && current != null && queue.any { it.id == video.id }) {
             store.completeQueueItem(saved.key, video.id)
             feed = current.copy(queue = current.queue.filterNot { it.id == video.id })
             ProgressSync.request(context)
         }
-        next?.let(::playNext)
+        if (next != null) {
+            tvPlayback = false
+            playNext(next)
+        }
+    }
+
+    fun isWatched(video: Video): Boolean = history[video.storageId]?.watched == true
+
+    fun markWatched(videos: List<Video>) {
+        val saved = account ?: return
+        try {
+            val entries = store.markWatched(saved.key, videos)
+            history = history + entries
+            if (entries.values.any(WatchEntry::watchedPending)) ProgressSync.request(context)
+        } catch (e: Exception) {
+            issue = explanation(e)
+        }
     }
 
     fun playOnTv(video: Video) {
@@ -635,6 +693,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
         history = emptyMap()
         items = emptyList()
         profiles = null
+        channelJob?.cancel()
         exploreVideos = emptyList()
         expired = false
         closePlayer()

@@ -73,7 +73,7 @@ try {
     if (!in_array($type, ['remove', 'add', 'save_progress', 'get_progress', 'channel_feed', 'feed_page',
         'save_settings', 'change_password', 'create_reset_link', 'passkey_options', 'add_passkey',
         'delete_passkey', 'explore', 'video_details', 'video_durations', 'star', 'unstar',
-        'channel_videos', 'save_groups', 'save_watch_later'], true)) app_reply(['error' => 'Unknown API operation.'], 404);
+        'channel_videos', 'save_groups', 'save_watch_later', 'get_watched', 'mark_watched'], true)) app_reply(['error' => 'Unknown API operation.'], 404);
     require __DIR__ . '/public.php';
 } catch (\OAbos\DeviceException $error) {
     app_reply(['error' => $error->getMessage()], $error->status);

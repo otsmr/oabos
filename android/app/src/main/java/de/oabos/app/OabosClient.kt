@@ -123,6 +123,7 @@ data class Feed(
     val passkeys: List<AccountItem> = emptyList(),
     val resetAccounts: List<AccountItem> = emptyList(),
     val tvQueue: List<Video> = emptyList(),
+    val watched: List<String> = emptyList(),
 ) {
     fun json() = JSONObject()
         .put("user", userId).put("videos", videos.videoJson()).put("channels", JSONArray(channels.map(Channel::json)))
@@ -133,6 +134,7 @@ data class Feed(
         .put("passkeys", JSONArray(passkeys.map(AccountItem::json)))
         .put("resetAccounts", JSONArray(resetAccounts.map(AccountItem::json)))
         .put("tv_queue", tvQueue.videoJson())
+        .put("watched", JSONArray(watched))
 
     companion object {
         fun read(value: JSONObject) = Feed(
@@ -145,6 +147,7 @@ data class Feed(
             value.optJSONArray("passkeys").objects().map(AccountItem::read),
             value.optJSONArray("resetAccounts").objects().map(AccountItem::read),
             value.optJSONArray("tv_queue").objects().map(Video::read),
+            value.optJSONArray("watched").strings(),
         )
     }
 }
@@ -290,6 +293,14 @@ class OabosClient(server: String, initialCookies: List<String> = emptyList()) {
             "video_id" to id, "time" to seconds.toString(), "duration" to duration.toString(),
             "percentage" to (seconds / duration * 100).coerceIn(0.0, 100.0).toString(),
         )).optBoolean("ok")) { "The server did not save playback progress." }
+    }
+
+    fun watchedIds(): List<String> = api("get_watched").getJSONArray("ids").strings()
+
+    fun markWatched(ids: List<String>) {
+        check(api("mark_watched", mapOf("ids" to ids.joinToString(","))).optBoolean("ok")) {
+            "The server did not save watched videos."
+        }
     }
 
     companion object {

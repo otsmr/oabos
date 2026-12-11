@@ -37,6 +37,7 @@ function app_bootstrap(\ODMIN\OAuth $auth, DB $db): array {
         'channels' => array_map('channel_info', array_values((array) $subscriptions)),
         'cursor' => $page['cursor'],
         'progress' => $db->get_watch_progress(),
+        'watched' => array_map('strval', array_keys($db->get_watched())),
         'favorites' => array_map('app_video', $db->get_starred()),
         'queue' => array_map('app_video', $db->get_watch_later()),
         'tv_queue' => array_map('app_video', $db->get_tv_queue()),

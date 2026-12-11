@@ -20,11 +20,14 @@ internal fun videoFromYouTubeLink(value: String): Video? {
     return Video(id, "YouTube video · $id", "", "", "https://i.ytimg.com/vi/$id/hqdefault.jpg", 0, "", localOnly = true)
 }
 
-internal const val downloadMetadataTemplate = "before_dl:%(.{title,channel,uploader,duration,description,view_count})j"
+internal const val downloadMetadataTemplate = "before_dl:%(.{title,channel,channel_id,uploader,duration,description,view_count})j"
+
+private val channelIdPattern = Regex("UC[A-Za-z0-9_-]{22}")
 
 internal fun Video.withDownloadMetadata(metadata: JSONObject) = copy(
     title = metadata.text("title").ifBlank { title },
     channel = metadata.text("channel").ifBlank { metadata.text("uploader") }.ifBlank { channel },
+    youtubeId = metadata.text("channel_id").takeIf(channelIdPattern::matches) ?: youtubeId,
     durationSeconds = metadata.optLong("duration").takeIf { it > 0 } ?: durationSeconds,
     views = metadata.viewCount() ?: views,
 )

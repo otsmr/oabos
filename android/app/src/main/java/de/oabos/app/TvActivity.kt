@@ -255,7 +255,7 @@ private fun TvScreen(model: TvViewModel) {
                 val videos = when (tab) {
                     "Feed" -> {
                         val group = model.feed?.groups?.firstOrNull { filter == "group:${it.id}" }
-                        model.feed?.videos.orEmpty().filter { video -> when {
+                        model.feed?.videos.orEmpty().filterNot(app::isWatched).filter { video -> when {
                             group != null -> video.channelId in group.channels
                             filter.startsWith("channel:") -> video.channelId == filter.removePrefix("channel:")
                             else -> true

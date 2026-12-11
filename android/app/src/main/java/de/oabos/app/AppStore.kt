@@ -94,16 +94,20 @@ data class WatchEntry(
     val pending: Boolean,
     val revision: Long,
     val uploading: Position? = null,
+    val watched: Boolean = false,
+    val watchedPending: Boolean = false,
 ) {
     fun json() = JSONObject().put("video", video?.json()).put("local", local?.json())
         .put("remote", remote?.json()).put("baseline", baseline?.json())
         .put("pending", pending).put("revision", revision).put("uploading", uploading?.json())
+        .put("watched", watched).put("watchedPending", watchedPending)
 
     companion object {
         fun read(data: JSONObject) = WatchEntry(
             data.optJSONObject("video")?.let(Video::read), Position.read(data.optJSONObject("local")),
             Position.read(data.optJSONObject("remote")), Position.read(data.optJSONObject("baseline")),
             data.optBoolean("pending"), data.optLong("revision"), Position.read(data.optJSONObject("uploading")),
+            data.optBoolean("watched"), data.optBoolean("watchedPending"),
         )
     }
 }
@@ -235,6 +239,40 @@ class AppStore private constructor(context: Context) :
 
     fun watchHistory(account: String): Map<String, WatchEntry> =
         list("watch", account).mapValues { WatchEntry.read(it.value) }
+
+    fun markWatched(account: String, videos: List<Video>): Map<String, WatchEntry> {
+        val metadata = videos.associateBy(Video::storageId)
+        return saveWatched(account, metadata.keys, metadata, local = true)
+    }
+
+    fun applyWatched(account: String, ids: Collection<String>, videos: List<Video> = emptyList()) {
+        if (ids.isNotEmpty()) saveWatched(account, ids, videos.associateBy(Video::storageId), local = false)
+    }
+
+    @Synchronized
+    private fun saveWatched(
+        account: String, ids: Collection<String>, videos: Map<String, Video>, local: Boolean,
+    ): Map<String, WatchEntry> {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val entries = ids.associateWith { id ->
+                val entry = watch(account, id)
+                val updated = entry.copy(
+                    video = videos[id] ?: entry.video,
+                    watched = true,
+                    watchedPending = local && (entry.watchedPending || (!entry.watched && videoId.matches(id))),
+                )
+                if (updated == entry) entry else updated.copy(revision = entry.revision + 1).also {
+                    putWatch(account, id, it)
+                }
+            }
+            db.setTransactionSuccessful()
+            return entries
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     @Synchronized
     fun record(account: String, video: Video, seconds: Double, duration: Double): WatchEntry {

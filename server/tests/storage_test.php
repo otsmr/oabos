@@ -229,13 +229,16 @@ namespace {
             fails(fn() => $db->$method());
         }
     };
-    $tests['watch progress still expires and saves with its object shape'] = function ($directory) {
+    $tests['watch progress is retained for 30 days and saves with its object shape'] = function ($directory) {
         $db = db_fixture($directory);
+        $now = time();
         JsonStorage::write("$directory/watch_progress.json", [
-            'old' => ['timestamp' => time() - 300000],
-            'new' => ['timestamp' => time()],
+            'expired' => ['timestamp' => $now - 31 * 86400],
+            'recent' => ['timestamp' => $now - 29 * 86400],
         ]);
-        check(!isset($db->get_watch_progress()->old), 'Old playback progress was not removed.');
+        $progress = $db->get_watch_progress();
+        check(!isset($progress->expired), 'Playback progress older than 30 days was not removed.');
+        check(isset($progress->recent), 'Playback progress within 30 days was removed.');
         $db->save_watch_progress('video', 10, 100, 10);
         check($db->get_watch_progress()->video['time'] === 10, 'Playback progress was not saved.');
     };

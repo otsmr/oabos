@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -75,7 +76,7 @@ class OfflinePlaybackTest {
 
     @Test
     fun cachedAccountCanPlayDownloadWithUnavailableServer() {
-        val account = Account("https://127.0.0.1:9/", "offline-test", "Test viewer", emptyList())
+        val account = Account("https://127.0.0.1:9/", "offline-test-${System.nanoTime()}", "Test viewer", emptyList())
         val video = Video("abcdefghijk", "Offline sample", "Test channel", "test-channel", "", 100, "", views = 33)
         val download = Download(video, Quality.AUDIO, "instrumentation-sample", DownloadState.READY,
             100, progress = 100, file = "media.wav")
@@ -108,13 +109,19 @@ class OfflinePlaybackTest {
                 compose.onNodeWithText("All subscriptions").assertIsDisplayed().performClick()
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription("Play Next sample"))
                 compose.onNodeWithContentDescription("Play Next sample").performTouchInput { longClick() }
-                compose.onNodeWithText("Download 1 selected").assertIsDisplayed()
-                compose.onNodeWithText("Cancel").performClick()
+                compose.onNodeWithText("1 selected").assertIsDisplayed()
+                compose.onNodeWithText("Actions").performClick()
+                compose.onNodeWithText("Add to favorites").assertIsDisplayed()
+                compose.onNodeWithText("Add to autoplay").assertIsDisplayed()
+                compose.onNodeWithText("Add to TV watch list").assertIsDisplayed()
+                compose.onNodeWithText("Mark as watched").performClick()
+                compose.onNodeWithText("Next sample").assertDoesNotExist()
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Offline sample"))
+                compose.onNodeWithContentDescription("Open channel Test channel").performClick()
                 compose.onNodeWithText("Offline sample").performClick()
-                compose.onNodeWithText("Up next").assertIsDisplayed()
-                compose.onNodeWithText("Next sample").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Open channel Test channel").assertIsDisplayed()
                 compose.onNodeWithText("Test channel · 33 views").assertIsDisplayed()
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Description saved for offline playback"))
                 compose.onNodeWithText("Description saved for offline playback").assertIsDisplayed()
                 compose.onNodeWithText("Show more").assertDoesNotExist()
                 compose.onNodeWithContentDescription("Back").performClick()
@@ -138,15 +145,17 @@ class OfflinePlaybackTest {
                 compose.onNodeWithText("Playing download").assertIsDisplayed()
                 compose.onNodeWithText("Download", substring = false).assertDoesNotExist()
                 compose.onNodeWithText("Next sample").assertDoesNotExist()
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription("Add to favorites"))
                 compose.onNodeWithContentDescription("Add to favorites").assertIsDisplayed()
-                compose.onNode(hasContentDescription("Add to autoplay") and hasText("Autoplay")).assertIsDisplayed()
-                compose.waitUntil(15_000) {
-                    (store.watchHistory(account.key)[video.id]?.local?.seconds ?: 0.0) > 0
+                compose.onAllNodesWithContentDescription("Add to autoplay")[0].assertIsDisplayed()
+                compose.onNodeWithText("Autoplay", substring = false).assertDoesNotExist()
+                compose.waitUntil(45_000) {
+                    store.watchHistory(account.key)[video.id]?.watched == true
                 }
-                compose.waitUntil(15_000) {
-                    runCatching { compose.onNodeWithText("Offline sample").assertDoesNotExist() }.isSuccess
-                }
-                compose.onNodeWithText("Offline sequel").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Watched").assertIsDisplayed()
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Offline sequel"))
+                compose.onNodeWithText("Offline sequel").assertIsDisplayed().performClick()
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription("Delete download"))
                 compose.onNodeWithContentDescription("Delete download").assertIsDisplayed().performClick()
                 compose.onNodeWithText("Delete download?").assertIsDisplayed()
                 compose.onNodeWithText("Cancel").performClick()

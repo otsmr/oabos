@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . "/duration.php";
+require_once __DIR__ . "/feed.php";
 
 function human_time_diff($date_str) {
     $d_time = strtotime(substr($date_str, 0, 10));
@@ -74,11 +75,6 @@ function channel_hue($name) {
 
 function channel_initial($name) {
     return mb_strtoupper(mb_substr(trim((string) $name), 0, 1));
-}
-
-// Subscriptions keep the YouTube channel id in their feed URL
-function youtube_channel_id($yt_abo) {
-    return preg_match('/channel_id=(UC[a-zA-Z0-9_-]{22})/', (string) $yt_abo->url, $matches) ? $matches[1] : null;
 }
 
 // Real avatars come through img/avatar.php (cached)

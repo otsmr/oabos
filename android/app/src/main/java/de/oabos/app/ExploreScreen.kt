@@ -58,7 +58,7 @@ internal fun Explore(
                 ExploreHeading(shownChannel.name, shownChannel.avatar, server, onBack) {
                     SubscribeButton(shownChannel, shownChannel.youtubeId in subscribed, canEdit, app::subscribe)
                 }
-                VideoList(app.exploreVideos, app, false, emptyMap(), canEdit, onVideo, onDownload)
+                VideoList(app.exploreVideos.filterNot(app::isWatched), app, false, emptyMap(), canEdit, onVideo, onDownload)
             }
             shownProfile != null -> ExploreChannels(shownProfile, server, subscribed, canEdit, onBack, onChannel, app::subscribe)
         }

@@ -110,6 +110,24 @@ class DB {
       $this->write_json("starred.json", $items);
     }
 
+    public function get_watched(): array {
+        return $this->read_json('watched.json');
+    }
+
+    public function mark_watched(array $ids): void {
+        $lock = @fopen($this->root . '/.watched.lock', 'c');
+        if ($lock === false) throw new StorageException('Cannot open the watched videos lock.');
+        try {
+            if (!@flock($lock, LOCK_EX)) throw new StorageException('Cannot lock watched videos.');
+            $watched = $this->get_watched();
+            $updated = $watched + array_fill_keys($ids, true);
+            if ($updated !== $watched) $this->write_json('watched.json', (object) $updated);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
     private function read_json($name) {
       $file = $this->root . "/" . $name;
       if (!is_file($file))
@@ -130,10 +148,10 @@ class DB {
         
         $changed = false;
         $now = time();
-        $three_days = 259200; // 3 * 24 * 60 * 60
+        $retention_seconds = 30 * 24 * 60 * 60;
         
         foreach ($data as $id => $item) {
-            if (!isset($item['timestamp']) || ($now - $item['timestamp']) > $three_days) {
+            if (!isset($item['timestamp']) || ($now - $item['timestamp']) > $retention_seconds) {
                 unset($data[$id]);
                 $changed = true;
             }

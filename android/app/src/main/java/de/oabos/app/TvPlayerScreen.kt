@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -234,6 +235,12 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
                                 Icon(Icons.Default.Favorite, null,
                                     tint = if (favorite) MaterialTheme.colorScheme.primary else Color.White)
                             }
+                        }
+                        val watched = app.isWatched(video)
+                        TvPlaybackButton(if (watched) "Watched" else "Mark as watched", !watched,
+                            onClick = { app.markWatched(listOf(video)); showControls() }) {
+                            Icon(Icons.Default.Check, null,
+                                tint = if (watched) MaterialTheme.colorScheme.primary else Color.White)
                         }
                         if (download == null) TvPlaybackButton("Download", online, onClick = {
                             app.queueDownloads(listOf(video)) {}; showControls()

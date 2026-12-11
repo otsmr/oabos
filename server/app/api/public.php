@@ -212,6 +212,20 @@ switch ((string) $_POST["type"]) {
         die(json_encode($progress));
         break;
 
+    case "get_watched":
+        die(json_encode(["ids" => array_map("strval", array_keys($db->get_watched()))]));
+
+    case "mark_watched":
+        require_once __DIR__ . "/duration.php";
+        $ids = explode(",", (string) ($_POST["ids"] ?? ""));
+        if (count($ids) > 500 || count(array_filter($ids, "valid_video_id")) !== count($ids)) {
+            if (defined('OABOS_APP_API')) app_reply(["error" => "Invalid video list."], 400);
+            http_response_code(400);
+            die(json_encode(["error" => "Ungültige Videoliste."]));
+        }
+        $db->mark_watched($ids);
+        die(json_encode(["ok" => true]));
+
     // Downloads one subscription's feed (when stale or forced) and returns its newest rendered cards.
     // main.js calls this per channel in parallel after the page has rendered the cached feed.
     // An RSS feed holds the newest 15 videos, older ones are on the page already.
@@ -243,16 +257,17 @@ switch ((string) $_POST["type"]) {
                 'failed' => $channel['failed'], 'count' => count($channel['videos']),
                 'videos' => array_map('app_video', array_slice(sort_feed($channel['videos']), 0, 15)),
             ]);
+            $videos = unwatched_feed($channel['videos'], $db->get_watched());
             die(json_encode([
                 "failed" => $channel["failed"],
-                "count" => count($channel["videos"]),
+                "count" => count($videos),
                 "videos" => array_map(function ($video) use ($avatar_url) {
                     return [
                         "id" => $video->id,
                         "date" => (int) strtotime($video->date),
                         "html" => render_video_card($video, $avatar_url),
                     ];
-                }, array_slice(sort_feed($channel["videos"]), 0, 15)),
+                }, array_slice(sort_feed($videos), 0, 15)),
             ]));
         }
         die(json_encode([
@@ -273,7 +288,9 @@ switch ((string) $_POST["type"]) {
             "date" => (int) $_POST["before_date"],
             "id" => (string) ($_POST["before_id"] ?? ""),
         ] : null;
-        $page = feed_page(build_feed($yt_abos, false)["videos"], $before);
+        $videos = build_feed($yt_abos, false)["videos"];
+        if (!defined('OABOS_APP_API')) $videos = unwatched_feed($videos, $db->get_watched());
+        $page = feed_page($videos, $before);
         if (defined('OABOS_APP_API')) app_reply([
             'cursor' => $page['cursor'], 'videos' => array_map('app_video', $page['videos']),
         ]);
@@ -483,12 +500,10 @@ switch ((string) $_POST["type"]) {
         if (defined('OABOS_APP_API')) app_reply([
             'failed' => $channel['failed'], 'videos' => array_map('app_video', sort_feed($channel['videos'])),
         ]);
+        $videos = unwatched_feed($channel['videos'], $db->get_watched());
         die(json_encode([
             "failed" => $channel["failed"],
-            "html" => implode("", array_map(function ($video) use ($avatar_url, $youtube_id) {
-                $video->youtube_id = $youtube_id;
-                return render_video_card($video, $avatar_url);
-            }, sort_feed($channel["videos"]))),
+            "html" => implode("", array_map(fn($video) => render_video_card($video, $avatar_url), sort_feed($videos))),
         ]));
         break;
 

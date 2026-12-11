@@ -91,7 +91,8 @@ if (!$show_auth) {
   // Only cached videos are rendered here, so the page returns right away.
   // main.js downloads the stale channels afterwards and shows the progress.
   $built_feed = build_feed($yt_abos, false);
-  $feed = $built_feed["videos"];
+  $watched = $db->get_watched();
+  $feed = unwatched_feed($built_feed["videos"], $watched);
   // Only the first page is rendered, main.js loads the rest while scrolling
   $feed_page = feed_page($feed);
   $stale_channel_ids = $built_feed["stale_channel_ids"];
@@ -422,7 +423,7 @@ if (!$show_auth) {
                     <div class="empty-state" id="feedEmpty" <?php echo empty($feed) && empty($stale_channel_ids) ? "" : "hidden"; ?>>
                         <div class="empty-state-icon"><?php echo icon("subscriptions", 32); ?></div>
                         <h2>Keine neuen Videos</h2>
-                        <p>Deine Kanäle haben noch nichts hochgeladen.</p>
+                        <p>Hier erscheinen neue Videos deiner Kanäle.</p>
                     </div>
                     <p id="channelFeedEmpty" class="feed-empty" role="status" hidden>Keine Videos für diesen Kanal.</p>
 
@@ -760,6 +761,7 @@ if (!$show_auth) {
         <script>
             window.serverUserId = <?php echo json_encode($odmin->session->user_id); ?>;
             window.serverWatchProgress = <?php echo json_encode($db->get_watch_progress()); ?>;
+            window.serverWatched = <?php echo json_encode(array_map("strval", array_keys($watched))); ?>;
             window.staleChannelIds = <?php echo json_encode($stale_channel_ids); ?>;
             window.feedPage = <?php echo json_encode([
                 "cursor" => $feed_page["cursor"],
@@ -779,7 +781,7 @@ if (!$show_auth) {
             ]); ?>;
         </script>
     <?php endif; ?>
-    <script src="main.js?v=2.11.0" defer></script>
+    <script src="main.js?v=2.12.0" defer></script>
     <script src="own-apps.js?v=1.0.0" defer></script>
 
 </body>

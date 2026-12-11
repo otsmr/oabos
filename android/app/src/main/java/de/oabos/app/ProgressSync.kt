@@ -25,6 +25,22 @@ class ProgressSync(context: Context, params: WorkerParameters) : CoroutineWorker
         try {
             val remote = client.apiValue("get_progress") as? JSONObject ?: JSONObject()
             store.applyProgress(account.key, remote)
+            val watched = try {
+                client.watchedIds()
+            } catch (e: ApiHttpException) {
+                if (e.status != 404) throw e
+                // Older servers only support resume progress.
+                null
+            }
+            if (watched != null) {
+                store.applyWatched(account.key, watched)
+                val pendingIds = store.watchHistory(account.key).filterValues(WatchEntry::watchedPending).keys
+                for (ids in pendingIds.chunked(500)) {
+                    if (sessions.load()?.key != account.key) return@withContext Result.success()
+                    client.markWatched(ids)
+                    store.applyWatched(account.key, ids)
+                }
+            }
             val completed = store.completedQueueItems(account.key)
             if (completed.isNotEmpty()) {
                 val feed = client.feed()
@@ -51,7 +67,9 @@ class ProgressSync(context: Context, params: WorkerParameters) : CoroutineWorker
                     return@withContext Result.retry()
                 }
             }
-            if (store.watchHistory(account.key).values.any(WatchEntry::pending)) Result.retry() else Result.success()
+            if (store.watchHistory(account.key).values.any { it.pending || (watched != null && it.watchedPending) }) {
+                Result.retry()
+            } else Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (_: SessionExpired) {

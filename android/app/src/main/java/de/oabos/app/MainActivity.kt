@@ -54,14 +54,17 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -80,6 +83,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -250,10 +255,11 @@ class MainActivity : ComponentActivity() {
         var filter by rememberSaveable { mutableStateOf("") }
         var showSubscriptions by rememberSaveable { mutableStateOf(false) }
         var showFeedDetails by remember { mutableStateOf(false) }
-        var selecting by rememberSaveable { mutableStateOf(false) }
-        var selected by remember { mutableStateOf<Map<String, Video>>(emptyMap()) }
+        var selected by remember(app.account?.key) { mutableStateOf<Map<String, Video>>(emptyMap()) }
+        val selecting = selected.isNotEmpty()
         var profileIndex by rememberSaveable { mutableStateOf<Int?>(null) }
         var discoveryChannel by remember { mutableStateOf<Channel?>(null) }
+        var avatarChannelOrigin by remember { mutableStateOf<Tab?>(null) }
         var library by rememberSaveable { mutableStateOf(Library.FAVORITES) }
         val feedScroll = rememberLazyGridState()
         val hapticFeedback = LocalHapticFeedback.current
@@ -298,13 +304,13 @@ class MainActivity : ComponentActivity() {
         }
         val canEdit = online && !app.expired && !app.busy
         val loaded = remember(current) { current?.videos.orEmpty().associateBy(Video::id) }
-        val desiredFeed = remember(current?.videos, current?.groups, filter) {
+        val desiredFeed = remember(current?.videos, current?.groups, filter, app.history) {
             val group = current?.groups?.find { "group:${it.id}" == filter }
             when {
                 group != null -> current.videos.filter { it.channelId in group.channels }
                 filter.startsWith("channel:") -> current?.videos.orEmpty().filter { it.channelId == filter.removePrefix("channel:") }
                 else -> current?.videos.orEmpty()
-            }
+            }.filterNot(app::isWatched)
         }
         var displayedFeed by remember(account?.key) { mutableStateOf(desiredFeed) }
         LaunchedEffect(desiredFeed) {
@@ -316,9 +322,12 @@ class MainActivity : ComponentActivity() {
         }
 
         fun switchTab(next: Tab) {
+            if (avatarChannelOrigin != null && next != Tab.EXPLORE) {
+                avatarChannelOrigin = null
+                discoveryChannel = null
+            }
             tab = next
             settings = false
-            selecting = false
             selected = emptyMap()
             if (next == Tab.EXPLORE && app.profiles == null && canEdit) app.explore()
         }
@@ -326,7 +335,6 @@ class MainActivity : ComponentActivity() {
         fun browseOrSelect(video: Video, source: List<Video>) {
             if (selecting) {
                 selected = if (video.id in selected) selected - video.id else selected + (video.id to video)
-                if (selected.isEmpty()) selecting = false
             } else app.playFrom(video, source)
         }
 
@@ -342,8 +350,6 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            selecting = false
-            selected = emptyMap()
         }
 
         fun downloadVideo(video: Video) = queueDownloads(listOf(video))
@@ -352,6 +358,22 @@ class MainActivity : ComponentActivity() {
             if (filter != next) {
                 filter = next
                 feedScroll.requestScrollToItem(0)
+            }
+        }
+
+        fun openChannel(channel: Channel) {
+            app.closePlayer()
+            if (channel.youtubeId.isBlank()) {
+                switchTab(Tab.FEED)
+                changeFilter("channel:${channel.id}")
+            } else {
+                if (tab == Tab.EXPLORE && discoveryChannel?.youtubeId == channel.youtubeId) return
+                if (tab != Tab.EXPLORE) avatarChannelOrigin = tab
+                tab = Tab.EXPLORE
+                profileIndex = null
+                selected = emptyMap()
+                discoveryChannel = channel
+                app.explore(channel)
             }
         }
 
@@ -368,11 +390,11 @@ class MainActivity : ComponentActivity() {
                 playing != null -> app.closePlayer()
                 settings -> settings = false
                 signingIn -> signingIn = false
-                selecting -> {
-                    selecting = false
-                    selected = emptyMap()
+                selecting -> selected = emptyMap()
+                discoveryChannel != null -> {
+                    discoveryChannel = null
+                    avatarChannelOrigin?.let(::switchTab)
                 }
-                discoveryChannel != null -> discoveryChannel = null
                 profileIndex != null -> profileIndex = null
                 tab != Tab.FEED -> switchTab(Tab.FEED)
             }
@@ -400,11 +422,15 @@ class MainActivity : ComponentActivity() {
                         ?: app.downloadedVideo(playing)
                     selected?.let { item -> app.downloads.media(account.key, item)?.let { file -> item to file } }
                 }
-                PlayerScreen(app, playing, downloadedMedia?.second, downloadedMedia?.first, online, canEdit, Modifier.graphicsLayer {
-                    val progress = if (pip || fullscreen) 1f else openingPlayer.value
-                    alpha = progress
-                    translationY = 18.dp.toPx() * (1f - progress)
-                }) { downloadVideo(playing) }
+                PlayerScreen(
+                    app, playing, downloadedMedia?.second, downloadedMedia?.first, online, canEdit, Modifier.graphicsLayer {
+                        val progress = if (pip || fullscreen) 1f else openingPlayer.value
+                        alpha = progress
+                        translationY = 18.dp.toPx() * (1f - progress)
+                    },
+                    onChannel = ::openChannel,
+                    onDownload = { downloadVideo(playing) },
+                )
             }
         } else if (account == null || signingIn) {
             if (account == null && app.restoring) {
@@ -483,10 +509,10 @@ class MainActivity : ComponentActivity() {
                                     VideoList(displayedFeed, app, selecting, selected, canEdit, { browseOrSelect(it, displayedFeed) },
                                         ::downloadVideo, state = feedScroll, highlightNew = true,
                                         bottomPadding = if (refresh == null || selecting) 20.dp else 100.dp,
+                                        onChannel = ::openChannel,
                                         onSelect = if (selecting) null else { video ->
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                             selected = mapOf(video.id to video)
-                                            selecting = true
                                         },
                                     ) {
                                         if (current?.cursor != null) ActionButton(enabled = canEdit, onClick = app::next) { Text("Load more") }
@@ -523,6 +549,7 @@ class MainActivity : ComponentActivity() {
                                         .mapNotNull { (id, entry) -> entry.video ?: loaded[id] }
                                 }
                                 VideoList(videos, app, false, emptyMap(), canEdit, { app.playFrom(it, videos) }, ::downloadVideo,
+                                    onChannel = ::openChannel,
                                     reorder = if (library == Library.QUEUE && canEdit) { video, direction ->
                                         val index = videos.indexOf(video)
                                         val target = index + direction
@@ -534,20 +561,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     AnimatedVisibility(selecting && tab == Tab.FEED && !settings) {
-                        Surface(color = MaterialTheme.colorScheme.surface) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                ActionButton(onClick = { selected = emptyMap(); selecting = false }) { Text("Cancel") }
-                                PrimaryButton(
-                                    onClick = { queueDownloads(selected.values.toList()) },
-                                    enabled = selected.isNotEmpty(),
-                                    modifier = Modifier.weight(1f),
-                                ) { Text("Download ${selected.size} selected") }
-                            }
-                        }
+                        BatchVideoActions(selected.values.toList(), app, canEdit, ::queueDownloads) { selected = emptyMap() }
                     }
                 }
                 if (!settings) BottomNavigation(tab, ::switchTab)
@@ -589,7 +603,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun PlayerScreen(
         app: AppController, video: Video, file: File?, download: Download?, online: Boolean, canEdit: Boolean,
-        modifier: Modifier, onDownload: () -> Unit,
+        modifier: Modifier, onChannel: (Channel) -> Unit, onDownload: () -> Unit,
     ) {
         val canPlay = file != null || (!app.downloadsOnly && online)
         val accountKey = app.account?.key
@@ -641,7 +655,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         Modifier.fillMaxSize().padding(top = videoHeight)
                     }
-                    PlayerDetails(app, video, download, online, canEdit, detailsModifier, onDownload)
+                    PlayerDetails(app, video, download, online, canEdit, detailsModifier, onChannel, onDownload)
                 }
             }
         }
@@ -650,23 +664,26 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun PlayerDetails(
         app: AppController, video: Video, download: Download?, online: Boolean, canEdit: Boolean,
-        modifier: Modifier, onDownload: () -> Unit,
+        modifier: Modifier, onChannel: (Channel) -> Unit, onDownload: () -> Unit,
     ) {
         var confirmDelete by rememberSaveable { mutableStateOf(false) }
-        val autoplayIds = if (app.downloadsOnly) emptySet() else app.feed?.queue.orEmpty().map(Video::id).toSet()
+        val autoplayIds = app.feed?.queue.orEmpty().map(Video::id).toSet()
         val (autoplay, upcoming) = app.upcoming(video).partition { it.id in autoplayIds }
         LazyColumn(modifier, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(video.title, style = MaterialTheme.typography.headlineSmall)
-                    VideoByline(video, app.detailViews ?: video.views)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        VideoChannelAvatar(video, app, onChannel)
+                        VideoByline(video, app.detailViews ?: video.views)
+                    }
                     VideoActions(video, app, canEdit,
                         onDownload = onDownload.takeIf { download == null && app.downloadedVideo(video) == null },
-                        onDelete = download?.let { { confirmDelete = true } })
-                    if (download == null && !app.downloadsOnly) ActionButton(onClick = {
-                        openUrl("https://www.youtube.com/watch?v=${video.id}")
-                    }) { Text("Open in YouTube") }
+                        onDelete = download?.let { { confirmDelete = true } },
+                        onYouTube = if (download == null && !app.downloadsOnly) {
+                            { openUrl("https://www.youtube.com/watch?v=${video.id}") }
+                        } else null)
                     if (app.details.isNotBlank()) VideoDescription(app.details)
                 }
             }
@@ -899,6 +916,7 @@ internal fun VideoList(
     onSelect: ((Video) -> Unit)? = null,
     highlightNew: Boolean = false,
     bottomPadding: Dp = 20.dp,
+    onChannel: ((Channel) -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
 ) {
     LazyVerticalGrid(
@@ -913,7 +931,7 @@ internal fun VideoList(
         items(videos, key = Video::storageId) { video ->
             Column(if (highlightNew) Modifier.animateItem() else Modifier) {
                 VideoCard(video, app, selecting, video.id in selected, canEdit, { onVideo(video) }, { onDownload(video) },
-                    onSelect?.let { select -> { select(video) } }, highlightNew && video.id in app.newVideoIds)
+                    onSelect?.let { select -> { select(video) } }, highlightNew && video.id in app.newVideoIds, onChannel)
                 if (reorder != null) Row {
                     ActionButton(onClick = { reorder(video, -1) }) { Text("Up") }
                     ActionButton(onClick = { reorder(video, 1) }) { Text("Down") }
@@ -930,27 +948,27 @@ internal fun VideoList(
 private fun VideoCard(
     video: Video, app: AppController, selecting: Boolean, selected: Boolean,
     canEdit: Boolean, play: () -> Unit, download: () -> Unit, select: (() -> Unit)?, isNew: Boolean,
+    onChannel: ((Channel) -> Unit)?,
 ) {
     val progress = app.history[video.storageId]?.local?.fraction ?: 0f
     val downloaded = app.downloadedVideo(video) != null
-    val available = !selecting || !downloaded
-    val longPress = select.takeUnless { downloaded }
     val imageAction = when {
         !selecting -> "Play"
         selected -> "Deselect"
         else -> "Select"
     }
     Column {
-        VideoArtwork(video, app, video.thumbnail, progress, "$imageAction ${video.title}", play.takeIf { available }, longPress, isNew) {
+        VideoArtwork(video, app, video.thumbnail, progress, "$imageAction ${video.title}", play, select, isNew) {
             if (selecting) {
-                if (!downloaded) Checkbox(selected, { play() },
+                Checkbox(selected, { play() },
                     Modifier.background(Color.Black.copy(alpha = .70f), RoundedCornerShape(50)))
             } else {
                 VideoQuickActions(video, app, canEdit)
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).oabosClickable(enabled = available, onLongClick = longPress, onClick = play)
+            if (onChannel != null) VideoChannelAvatar(video, app, onChannel.takeUnless { selecting })
+            Column(Modifier.weight(1f).oabosClickable(onLongClick = select, onClick = play)
                 .padding(top = 10.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(video.title, style = MaterialTheme.typography.titleMedium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1019,6 +1037,32 @@ internal fun VideoByline(video: Video, views: Long? = video.views) {
 }
 
 @Composable
+private fun VideoChannelAvatar(video: Video, app: AppController, onChannel: ((Channel) -> Unit)?) {
+    if (video.channel.isBlank() && video.channelId.isBlank() && video.youtubeId.isBlank()) return
+    val subscribed = app.feed?.channels.orEmpty().firstOrNull {
+        (video.channelId.isNotBlank() && it.id == video.channelId) ||
+            (video.youtubeId.isNotBlank() && it.youtubeId == video.youtubeId)
+    }
+    val youtubeId = video.youtubeId.ifBlank { subscribed?.youtubeId.orEmpty() }
+    val channel = Channel(
+        subscribed?.id ?: video.channelId,
+        subscribed?.name ?: video.channel,
+        youtubeId,
+        subscribed?.avatar.orEmpty().ifBlank { if (youtubeId.isBlank()) "" else "/img/avatar.php?id=$youtubeId" },
+    )
+    val modifier = Modifier.size(48.dp).clip(CircleShape)
+    Box(
+        if (onChannel != null && (subscribed != null || youtubeId.isNotBlank())) {
+            modifier.semantics { contentDescription = "Open channel ${channel.name}" }
+                .oabosClickable { onChannel(channel) }
+        } else modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        ChannelPicture(channel.name, channel.avatar, app.account?.server.orEmpty(), 34.dp)
+    }
+}
+
+@Composable
 internal fun VideoQuickActions(video: Video, app: AppController, canEdit: Boolean) {
     if (video.localOnly) return
     val current = app.feed
@@ -1027,6 +1071,10 @@ internal fun VideoQuickActions(video: Video, app: AppController, canEdit: Boolea
     val editable = current != null && (canEdit || (!current.modern && !app.busy))
     ThumbnailAction(favorite, editable, { app.favorite(video) }) {
         Icon(Icons.Default.Favorite, if (favorite) "Remove favorite" else "Add to favorites", Modifier.size(19.dp))
+    }
+    val watched = app.isWatched(video)
+    ThumbnailAction(watched, !watched, { app.markWatched(listOf(video)) }) {
+        Icon(Icons.Default.Check, if (watched) "Watched" else "Mark as watched", Modifier.size(19.dp))
     }
     ThumbnailAction(queued, editable, { app.toggleQueue(video) }) {
         Icon(painterResource(R.drawable.ic_library), if (queued) "Remove from autoplay" else "Add to autoplay",
@@ -1063,38 +1111,91 @@ internal fun EmptyState(icon: Int, message: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VideoActions(video: Video, app: AppController, canEdit: Boolean,
-    onDownload: (() -> Unit)?, onDelete: (() -> Unit)?,
+    onDownload: (() -> Unit)?, onDelete: (() -> Unit)?, onYouTube: (() -> Unit)?,
 ) {
     val current = app.feed
     val favorite = current?.favorites?.any { it.id == video.id } == true
     val queued = current?.queue?.any { it.id == video.id } == true
     val editable = current != null && (canEdit || (!current.modern && !app.busy))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (!video.localOnly) ActionButton(onClick = { app.toggleTvQueue(video) }, enabled = canEdit) {
-            Icon(painterResource(R.drawable.ic_tv), null, Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(if (current?.tvQueue?.any { it.id == video.id } == true) "On TV watch list" else "Watch on TV")
-        }
-        if (onDownload != null) PrimaryButton(onClick = onDownload) {
-            Icon(painterResource(R.drawable.ic_download), null, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Download")
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (!video.localOnly) ActionButton(onClick = { app.favorite(video) }, enabled = editable) {
-                Icon(Icons.Default.Favorite, if (favorite) "Remove favorite" else "Add to favorites", Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (favorite) "Favorited" else "Favorite")
+    val onTv = current?.tvQueue?.any { it.id == video.id } == true
+    val watched = app.isWatched(video)
+    val activeColor = MaterialTheme.colorScheme.primary
+    FlowRow {
+        if (!video.localOnly) {
+            ToolButton(onClick = { app.toggleTvQueue(video) }, enabled = canEdit) {
+                Icon(painterResource(R.drawable.ic_tv), if (onTv) "Remove from TV watch list" else "Watch on TV",
+                    tint = if (onTv) activeColor else LocalContentColor.current)
             }
-            if (onDelete != null) ToolButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, "Delete download", tint = MaterialTheme.colorScheme.error)
+            ToolButton(onClick = { app.favorite(video) }, enabled = editable) {
+                Icon(Icons.Default.Favorite, if (favorite) "Remove favorite" else "Add to favorites",
+                    tint = if (favorite) activeColor else LocalContentColor.current)
             }
         }
-        if (!video.localOnly) ActionButton(onClick = { app.toggleQueue(video) }, enabled = editable) {
+        ToolButton(onClick = { app.markWatched(listOf(video)) }, enabled = !watched) {
+            Icon(Icons.Default.Check, if (watched) "Watched" else "Mark as watched",
+                tint = if (watched) activeColor else LocalContentColor.current)
+        }
+        if (!video.localOnly) ToolButton(onClick = { app.toggleQueue(video) }, enabled = editable) {
             Icon(painterResource(R.drawable.ic_library), if (queued) "Remove from autoplay" else "Add to autoplay",
-                Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(if (queued) "In autoplay" else "Autoplay")
+                tint = if (queued) activeColor else LocalContentColor.current)
+        }
+        if (onDownload != null) ToolButton(onClick = onDownload) {
+            Icon(painterResource(R.drawable.ic_download), "Download")
+        }
+        if (onDelete != null) ToolButton(onClick = onDelete) {
+            Icon(Icons.Default.Delete, "Delete download", tint = MaterialTheme.colorScheme.error)
+        }
+        if (onYouTube != null) ToolButton(onClick = onYouTube) {
+            Icon(Icons.Default.PlayArrow, "Open in YouTube")
+        }
+    }
+}
+
+@Composable
+private fun BatchVideoActions(
+    videos: List<Video>, app: AppController, canEdit: Boolean, download: (List<Video>) -> Unit, done: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val feed = app.feed
+    val editable = feed != null && (canEdit || (!feed.modern && !app.busy))
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("${videos.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            ActionButton(onClick = done) { Text("Done") }
+            Box {
+                PrimaryButton(onClick = { expanded = true }, enabled = videos.isNotEmpty()) { Text("Actions") }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    fun run(action: () -> Unit) {
+                        expanded = false
+                        action()
+                    }
+                    val downloadable = videos.filter { app.downloadedVideo(it) == null }
+                    DropdownMenuItem(text = { Text("Download") }, enabled = downloadable.isNotEmpty(),
+                        onClick = { run { download(downloadable) } })
+                    DropdownMenuItem(text = { Text("Mark as watched") }, enabled = videos.any { !app.isWatched(it) },
+                        onClick = { run { app.markWatched(videos); done() } })
+                    val lists = listOf(
+                        Triple("favorites", feed?.favorites.orEmpty(), app::setFavorites),
+                        Triple("autoplay", feed?.queue.orEmpty(), app::setQueued),
+                        Triple("TV watch list", feed?.tvQueue.orEmpty(), app::setTvQueue),
+                    )
+                    for ((name, list, change) in lists) {
+                        val ids = list.map(Video::id).toSet()
+                        val allowed = if (name == "TV watch list") canEdit else editable
+                        if (videos.any { it.id !in ids }) DropdownMenuItem(
+                            text = { Text("Add to $name") }, enabled = allowed,
+                            onClick = { run { change(videos, true) } },
+                        )
+                        if (videos.any { it.id in ids }) DropdownMenuItem(
+                            text = { Text("Remove from $name") }, enabled = allowed,
+                            onClick = { run { change(videos, false) } },
+                        )
+                    }
+                }
+            }
         }
     }
 }

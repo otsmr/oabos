@@ -20,6 +20,10 @@ function canonical_feed_url($youtube_id) {
     return "https://www.youtube.com/feeds/videos.xml?channel_id=$youtube_id";
 }
 
+function youtube_channel_id($yt_abo) {
+    return preg_match('/channel_id=(UC[a-zA-Z0-9_-]{22})/', (string) $yt_abo->url, $matches) ? $matches[1] : null;
+}
+
 // Returns all videos ever seen of a channel. Videos are never removed from the cache,
 // downloads only add new ones and update the known ones, so the feed builds up over time.
 // With $download the RSS feed is fetched when the cache is missing or expired (always with $force),
@@ -125,10 +129,12 @@ function load_channel_feed($yt_abo, $cache, $legacy_feed, $download, $force = fa
         }
     }
 
+    $video_channel_id = $youtube_id ?? youtube_channel_id($yt_abo);
     $videos = [];
     foreach ($channel_feed as $item) {
         $item['channel'] = $channel_name;
         $item['channel_id'] = (string) $yt_abo->id;
+        if ($video_channel_id !== null) $item['youtube_id'] = $video_channel_id;
         $videos[] = (object) $item;
     }
 
@@ -194,6 +200,10 @@ function feed_page($videos, $before = null) {
 }
 
 // Videos per subscription, so the page can show the full count before everything is loaded
+function unwatched_feed(array $videos, array $watched): array {
+    return array_values(array_filter($videos, fn($video) => !isset($watched[$video->id])));
+}
+
 function feed_channel_counts($videos) {
     $counts = [];
     foreach ($videos as $video) {

@@ -21,6 +21,7 @@ mkdir("$root/data/user/2", 0700, true);
 mkdir("$root/data/cache", 0700, true);
 foreach (glob(__DIR__ . '/../app/api/*.php') as $source) copy($source, "$root/api/" . basename($source));
 copy(__DIR__ . '/../app/pair.php', "$root/pair.php");
+copy(__DIR__ . '/../app/index.php', "$root/index.php");
 $write = fn($file, $data) => \OAbos\JsonStorage::write("$root/data/$file", $data);
 $write('users.json', [
     ['user_id' => '1', 'username' => 'first', 'password' => password_hash('first-password', PASSWORD_DEFAULT), 'admin' => true],
@@ -90,6 +91,7 @@ try {
     $check($status === 200 && $json['api_version'] === 1 && $json['user'] === '1', 'Bootstrap account or version is wrong.');
     $check(count($json['videos']) === 60 && $json['cursor'] !== null, 'Bootstrap pagination failed.');
     $check($json['videos'][0]['title'] === 'Video 0' && !isset($json['videos'][0]['html']), 'Bootstrap returned rendered cards.');
+    $check($json['videos'][0]['youtube_id'] === $channel_id, 'Feed video omitted the player channel link.');
     $check($json['channels'][0]['id'] === '101' && count($json['resetAccounts']) === 2, 'Bootstrap omitted subscriptions or account capabilities.');
     $cursor = $json['cursor'];
     [$status, $json] = $request(['type' => 'feed_page', 'channels' => '101', 'before_date' => $cursor['date'], 'before_id' => $cursor['id']], $phone);
@@ -98,10 +100,36 @@ try {
     $check($status === 200 && count($json['videos']) === 15 && isset($json['videos'][0]['title']), 'Channel refresh returned HTML.');
     [$status, $json] = $request(['type' => 'channel_videos', 'youtube_id' => $channel_id], $phone);
     $check($status === 200 && count($json['videos']) === 61 && !isset($json['html']), 'Channel discovery returned HTML.');
+    $check($json['videos'][0]['youtube_id'] === $channel_id, 'Discovered video omitted the player channel link.');
     [$status] = $request(['type' => 'not_an_operation'], $phone);
     $check($status === 404, 'Unknown operation reported success.');
     [$status] = $request(['type' => 'bootstrap'], $phone, '/api/app.php', 'POST', ['Origin: https://untrusted.example']);
     $check($status === 403, 'Cross-origin API request was accepted.');
+
+    $watched = ['type' => 'mark_watched', 'ids' => 'v0000000000,v0000000060'];
+    [$status] = $request($watched);
+    $check($status === 401, 'Anonymous client marked videos as watched.');
+    [$status] = $request(['type' => 'mark_watched', 'ids' => 'v0000000001,invalid'], $phone);
+    $check($status === 400, 'Invalid watched batch was accepted.');
+    [$status, $json] = $request($watched, $phone);
+    $check($status === 200 && $json['ok'] === true, 'Phone could not mark a watched batch.');
+    $request($watched, $phone);
+    [$status, $json] = $request(['type' => 'get_watched'], $phone, '/api/public.php');
+    $check($status === 200 && $json['ids'] === ['v0000000000', 'v0000000060'], 'Browser did not get the same watched IDs.');
+    [$status, $json] = $request(['type' => 'bootstrap'], $phone);
+    $check($status === 200 && $json['watched'] === ['v0000000000', 'v0000000060'], 'Bootstrap omitted watched state.');
+    [$status, , , $html] = $request([], $phone, '/index.php', 'GET');
+    $check($status === 200 && !str_contains($html, 'data-video-id="v0000000000"') &&
+        str_contains($html, 'data-video-id="v0000000001"'), 'The website rendered a watched video or hid an unwatched one.');
+    [$status, $json] = $request(['type' => 'feed_page', 'channels' => '101',
+        'before_date' => $cursor['date'], 'before_id' => $cursor['id']], $phone, '/api/public.php');
+    $check($status === 200 && $json['videos'] === [], 'Browser pagination resurfaced a watched video.');
+    [$status, $json] = $request(['type' => 'channel_feed', 'id' => '101'], $phone, '/api/public.php');
+    $check($status === 200 && $json['count'] === 59 && $json['videos'][0]['id'] === 'v0000000001',
+        'Browser feed refresh resurfaced a watched video.');
+    [$status, $json] = $request(['type' => 'channel_videos', 'youtube_id' => $channel_id], $phone, '/api/public.php');
+    $check($status === 200 && !str_contains($json['html'], 'data-video-id="v0000000000"') &&
+        str_contains($json['html'], 'data-video-id="v0000000001"'), 'Browser channel view included a watched video.');
 
     [$status, $pairing] = $request(['type' => 'device_start']);
     $check($status === 200 && strlen($pairing['device_code']) === 64 && strlen($pairing['user_code']) === 9, 'Pairing code creation failed.');
@@ -184,6 +212,7 @@ try {
     $check($json['videos'] === [], 'TV removal did not sync back to the phone.');
     [$status, $json] = $request(['type' => 'bootstrap'], $second);
     $check($json['resetAccounts'] === [], 'Non-admin received admin account data.');
+    $check($json['watched'] === [], 'Another account received watched IDs.');
     $request(['type' => 'logout'], $tv);
     [$status] = $request(['type' => 'bootstrap'], $tv);
     $check($status === 401, 'TV session remained valid after sign-out.');
@@ -193,7 +222,7 @@ try {
     }
     [$status] = $request(['type' => 'device_start']);
     $check($status === 429, 'Excessive pending pairing requests were not throttled.');
-    echo "$checks native API, pairing, QR approval and TV watch-list checks passed.\n";
+    echo "$checks native API, watched-video, pairing, QR approval and TV watch-list checks passed.\n";
 } finally {
     proc_terminate($process);
     proc_close($process);

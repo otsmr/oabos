@@ -32,9 +32,13 @@ class OabosCompatibilityTest {
     @Test
     fun linkMetadataKeepsDownloadsSeparateFromServerVideos() {
         val imported = requireNotNull(videoFromYouTubeLink("https://youtu.be/abcdefghijk"))
-        val video = imported.withDownloadMetadata(JSONObject("""{"title":"Video title","uploader":"Channel","duration":90,"view_count":4}"""))
+        val channelId = "UC" + "a".repeat(22)
+        val video = imported.withDownloadMetadata(
+            JSONObject("""{"title":"Video title","uploader":"Channel","channel_id":"$channelId","duration":90,"view_count":4}"""),
+        )
         assertEquals("Video title", video.title)
         assertEquals("Channel", video.channel)
+        assertEquals(channelId, video.youtubeId)
         assertEquals(90L, video.durationSeconds)
         assertEquals(4L, video.views)
         assertEquals("local:abcdefghijk", video.storageId)
@@ -51,6 +55,7 @@ class OabosCompatibilityTest {
              "cursor":{"date":123,"id":"abcdefghijk"},
              "groups":[{"id":"g1","name":"Group","channels":["c1"]}],
              "progress":{"abcdefghijk":{"time":90,"duration":450,"timestamp":100}},
+             "watched":["abcdefghijk"],
              "stale":["c1"],"public":true,
              "tv_queue":[{"id":"abcdefghijl","title":"On the TV","date":100}]}
         """.trimIndent())
@@ -64,6 +69,7 @@ class OabosCompatibilityTest {
         assertEquals(listOf("c1"), feed.staleChannels)
         assertTrue(feed.publicSubscriptions)
         assertEquals("abcdefghijl", feed.tvQueue.single().id)
+        assertEquals(listOf("abcdefghijk"), feed.watched)
         val offline = Feed.read(feed.json())
         assertEquals(feed.copy(progress = offline.progress), offline)
         assertEquals(90.0, Position.read(offline.progress.getJSONObject("abcdefghijk"))?.resume)
@@ -186,6 +192,16 @@ class OabosCompatibilityTest {
         val result = acceptRemote(WatchEntry(null, local, known, known, true, 1), newerServerVersion)
         assertEquals(newerServerVersion, result.local)
         assertFalse(result.pending)
+    }
+
+    @Test
+    fun progressSyncKeepsAnIndependentWatchedMark() {
+        val saved = WatchEntry.read(JSONObject("""{"revision":1,"watched":true,"watchedPending":true}"""))
+        val updated = acceptRemote(saved, Position(3.0, 120.0, 100))
+        assertTrue(updated.watched)
+        assertTrue(updated.watchedPending)
+        assertEquals(updated, WatchEntry.read(updated.json()))
+        assertFalse(WatchEntry.read(JSONObject("""{"revision":1}""")).watched)
     }
 
     @Test

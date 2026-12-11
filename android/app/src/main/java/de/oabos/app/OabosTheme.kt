@@ -172,7 +172,7 @@ internal fun Modifier.oabosClickable(
         feedback.clickable(source, indication, enabled, role = Role.Button, onClick = onClick)
     } else {
         feedback.combinedClickable(source, indication, enabled, role = Role.Button,
-            onLongClickLabel = "Select for batch download", onLongClick = onLongClick, onClick = onClick)
+            onLongClickLabel = "Select video", onLongClick = onLongClick, onClick = onClick)
     }
 }
 
