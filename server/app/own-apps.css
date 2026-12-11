@@ -1,9 +1,11 @@
-/* Version: 1.0.0 */
+/* Version: 1.0.1 */
 /* Source: selfhosting/design/own-apps.css. own-apps.js loads it from its own
    folder, so the menu works in any app, with or without a current own.css.
-   Colors use own.css tokens and fall back to the 0.2 names, then to literals. */
+   Colors use own.css tokens and fall back to the 0.2 names, then to literals.
+   Every selector starts with :root, so resets in an app (OWN's
+   ".own-theme-reset *", loaded after this file) cannot strip the padding. */
 
-.own-apps-panel {
+:root .own-apps-panel {
     position: fixed;
     z-index: 1100;
     width: min(22rem, calc(100vw - 16px));
@@ -19,17 +21,17 @@
     transform-origin: top left;
 }
 
-.own-apps-panel[hidden] {
+:root .own-apps-panel[hidden] {
     display: none;
 }
 
-.own-apps-grid {
+:root .own-apps-grid {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 2px;
 }
 
-.own-apps-item {
+:root .own-apps-item {
     --press-hover: none;
     display: flex;
     flex-direction: column;
@@ -43,23 +45,23 @@
     text-decoration: none;
 }
 
-.own-apps-item:hover {
+:root .own-apps-item:hover {
     background: var(--hover, var(--bg-surface-hover, rgb(255 255 255 / 6%)));
 }
 
-.own-apps-item[aria-current="page"] {
+:root .own-apps-item[aria-current="page"] {
     background: var(--raised, var(--bg-surface, #222324));
     border-color: var(--line-strong, var(--border-color-hover, rgb(255 255 255 / 14%)));
 }
 
-.own-apps-icon {
+:root .own-apps-icon {
     width: 32px;
     height: 32px;
     border-radius: 8px;
     object-fit: contain;
 }
 
-.own-apps-name {
+:root .own-apps-name {
     max-width: 100%;
     overflow: hidden;
     font-size: 11.5px;
