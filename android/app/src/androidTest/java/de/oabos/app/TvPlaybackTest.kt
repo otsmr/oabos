@@ -3,8 +3,12 @@ package de.oabos.app
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -40,16 +44,25 @@ class TvPlaybackTest {
         val sessions = SessionStore(context)
         val previousAccount = sessions.load()
         val account = Account("https://127.0.0.1:9/", "tv-grid-test", "TV viewer", emptyList())
-        val videos = (0..5).map { index ->
+        val videos = (0..9).map { index ->
             Video("gridtest00$index", "Grid sample $index", "Test channel", "", "", 100, "",
                 durationSeconds = 90, views = 123)
         }
-        AppStore.get(context).saveFeed(account.key, Feed(account.userId, videos, emptyList(), null, JSONObject()))
+        AppStore.get(context).saveFeed(account.key, Feed(account.userId, videos, emptyList(), null, JSONObject(),
+            queue = listOf(videos.last())))
         sessions.save(account)
         try {
-            ActivityScenario.launch(TvActivity::class.java).use {
+            ActivityScenario.launch(TvActivity::class.java).use { scenario ->
                 compose.waitUntil(15_000) { runCatching { compose.onNodeWithText("Feed").assertIsDisplayed() }.isSuccess }
+                compose.onNodeWithText("Downloads").assertDoesNotExist()
+                compose.onNodeWithText("Settings").performClick()
+                compose.onNodeWithText("Download quality").assertDoesNotExist()
+                compose.onNodeWithText("App updates").assertIsDisplayed()
+                compose.onNodeWithText("Done").performClick()
+                val remote = InstrumentationRegistry.getInstrumentation()
+                remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
                 compose.onNodeWithText("Feed").performClick()
+                assertNoVideoActions()
                 val first = compose.onNodeWithContentDescription("Play Grid sample 0")
                 val second = compose.onNodeWithContentDescription("Play Grid sample 1")
                 first.assertIsDisplayed()
@@ -58,18 +71,42 @@ class TvPlaybackTest {
                 val secondBounds = second.fetchSemanticsNode().boundsInRoot
                 assertTrue("Videos should form columns rather than full-width rows",
                     secondBounds.left > firstBounds.right && secondBounds.top == firstBounds.top)
-                // Switch the touch-capable emulator into remote/keyboard input mode.
-                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
-                first.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
                 first.assertIsFocused()
-                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+                remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+                second.assertIsFocused()
+                remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+                val below = compose.onNode(isFocused() and hasContentDescription("Play Grid sample", substring = true))
+                val belowBounds = below.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertEquals(secondBounds.left, belowBounds.left, 1f)
+                assertTrue(below.fetchSemanticsNode().id != second.fetchSemanticsNode().id)
+                remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP)
                 second.assertIsFocused()
                 // OK on the card starts playback without a separate Play button.
                 InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
                 compose.waitUntil(5000) {
                     runCatching { compose.onNodeWithContentDescription("Video player").assertIsDisplayed() }.isSuccess
                 }
-                compose.onNodeWithText("Grid sample 1").assertIsDisplayed()
+                assertVideoOnly("Grid sample 1")
+                scenario.onActivity { activity ->
+                    val decor = activity.window.decorView
+                    val web = requireNotNull(decor.findPlayer(WebView::class.java))
+                    assertEquals(decor.width, web.width)
+                    assertEquals(decor.height, web.height)
+                }
+                remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+                compose.onNodeWithContentDescription("Playback controls").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Next video").assertIsDisplayed()
+                compose.onNodeWithText("Grid sample 1").assertDoesNotExist()
+                compose.onNodeWithText("Up next").assertDoesNotExist()
+                assertNoVideoActions()
+                // Next follows the current feed even if the phone has a different Autoplay list.
+                remote.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_NEXT)
+                compose.waitUntil(5000) {
+                    runCatching { compose.onNode(hasStateDescription("Grid sample 2")).assertIsDisplayed() }.isSuccess
+                }
+                assertVideoOnly("Grid sample 2")
+                remote.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                compose.onNodeWithContentDescription("Play Grid sample 2").assertIsFocused()
             }
         } finally {
             if (previousAccount == null) sessions.clear() else sessions.save(previousAccount)
@@ -124,6 +161,7 @@ class TvPlaybackTest {
                     val insets = requireNotNull(ViewCompat.getRootWindowInsets(decor))
                     assertFalse("System bars must be hidden during TV playback", insets.isVisible(WindowInsetsCompat.Type.systemBars()))
                 }
+                assertVideoOnly(video.title)
                 // Skipping 1–5 must advance before five seconds elapse.
                 compose.waitUntil(4_000) {
                     var skipped = false
@@ -185,7 +223,7 @@ class TvPlaybackTest {
                 }
                 compose.onNodeWithContentDescription("Video player").assertIsDisplayed()
                 instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                compose.onNodeWithText("TV offline sample").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Play TV offline sample").assertIsFocused()
             }
         } finally {
             SessionStore(context).clear()
@@ -197,9 +235,27 @@ class TvPlaybackTest {
         }
     }
 
-    private fun View.tvPlayer(): PlayerView? = when (this) {
-        is PlayerView -> this
-        is ViewGroup -> (0 until childCount).firstNotNullOfOrNull { getChildAt(it).tvPlayer() }
+    private fun assertVideoOnly(title: String) {
+        compose.onNode(hasStateDescription(title)).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Playback controls").assertDoesNotExist()
+        for (text in listOf(title, "Test channel", "Up next", "Autoplay", "NOW PLAYING")) {
+            compose.onNodeWithText(text).assertDoesNotExist()
+        }
+        assertNoVideoActions()
+    }
+
+    private fun assertNoVideoActions() {
+        for (description in listOf("Add to favorites", "Mark as watched", "Add to autoplay",
+            "Add to TV watch list", "Remove from TV watch list", "Download")) {
+            compose.onNodeWithContentDescription(description).assertDoesNotExist()
+        }
+    }
+
+    private fun View.tvPlayer() = findPlayer(PlayerView::class.java)
+
+    private fun <T : View> View.findPlayer(type: Class<T>): T? = when {
+        type.isInstance(this) -> type.cast(this)
+        this is ViewGroup -> (0 until childCount).firstNotNullOfOrNull { getChildAt(it).findPlayer(type) }
         else -> null
     }
 }

@@ -1,8 +1,6 @@
 package de.oabos.app
 
 import android.app.PendingIntent
-import android.app.UiModeManager
-import android.content.res.Configuration
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -21,7 +19,7 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
-        val television = getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val television = isTelevision()
         val activity = if (television) TvActivity::class.java else MainActivity::class.java
         val launch = Intent(this, activity).setAction(Intent.ACTION_MAIN)
             .addCategory(if (television) Intent.CATEGORY_LEANBACK_LAUNCHER else Intent.CATEGORY_LAUNCHER)

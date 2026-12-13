@@ -3,13 +3,11 @@ package de.oabos.app
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.StatFs
@@ -151,7 +149,7 @@ internal class AppUpdates private constructor(private val context: Context) {
             val bytes = response.body?.byteStream()?.use { it.readBoundedBytes(64 * 1024) } ?: throw IOException("The update manifest is empty.")
             JSONObject(bytes.toString(Charsets.UTF_8))
         }
-        val tv = context.getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val tv = context.isTelevision()
         return selectAppUpdate(release, contents, installed.code(), tv, Build.SUPPORTED_ABIS.toList(), Build.VERSION.SDK_INT)
     }
 

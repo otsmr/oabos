@@ -31,8 +31,9 @@ android {
         applicationId = "de.oabos.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.4.0"
+        versionCode = 21
+        versionName = "0.4.1"
+        buildConfigField("boolean", "TV_BUILD", tvBuild.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     val releaseSigning = signingConfigs.create("release") {
@@ -54,7 +55,7 @@ android {
             signingConfig = releaseSigning
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     packaging { jniLibs { useLegacyPackaging = true } }
     sourceSets.getByName("main").res.srcDir(extractorResources)
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

@@ -85,6 +85,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -123,6 +124,7 @@ class OabosViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 class MainActivity : ComponentActivity() {
+    private val television by lazy { isTelevision() }
     private val model by viewModels<OabosViewModel>()
     private val backProgress = Animatable(0f)
     private var backFromRight by mutableStateOf(false)
@@ -142,6 +144,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (television) {
+            startActivity(Intent(this, TvActivity::class.java))
+            finish()
+            return
+        }
         ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(pipAction), ContextCompat.RECEIVER_NOT_EXPORTED)
         if (savedInstanceState?.containsKey("orientationBeforeFullscreen") == true) {
             requestedOrientation = savedInstanceState.getInt("orientationBeforeFullscreen")
@@ -168,8 +175,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (isFinishing) model.controller.closePlayer()
-        unregisterReceiver(pipReceiver)
+        if (!television) {
+            if (isFinishing) model.controller.closePlayer()
+            unregisterReceiver(pipReceiver)
+        }
         super.onDestroy()
     }
 
@@ -529,9 +538,10 @@ class MainActivity : ComponentActivity() {
                                     onProfile = { profileIndex = it },
                                     onChannel = { discoveryChannel = it; app.explore(it) },
                                     onBack = ::back,
-                                    onVideo = { app.playFrom(it, app.exploreVideos) },
-                                    onDownload = ::downloadVideo,
-                                )
+                                ) { videos ->
+                                    VideoList(videos, app, false, emptyMap(), canEdit,
+                                        { app.playFrom(it, app.exploreVideos) }, ::downloadVideo)
+                                }
                             }
                             Tab.DOWNLOADS -> DownloadScreen(app, account, canEdit, ::downloadVideo)
                             Tab.LIBRARY -> Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -1023,7 +1033,11 @@ private fun BoxScope.VideoDurationBadge(video: Video, app: AppController, inset:
 }
 
 @Composable
-internal fun VideoByline(video: Video, views: Long? = video.views) {
+internal fun VideoByline(
+    video: Video, views: Long? = video.views,
+    style: TextStyle = MaterialTheme.typography.bodySmall,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
     val count = remember(views) {
         views?.let {
             val format = CompactDecimalFormat.getInstance(Locale.getDefault(), CompactDecimalFormat.CompactStyle.SHORT)
@@ -1033,7 +1047,7 @@ internal fun VideoByline(video: Video, views: Long? = video.views) {
     }
     val byline = listOfNotNull(video.channel.takeIf(String::isNotBlank), count).joinToString(" · ")
     if (byline.isNotBlank()) Text(byline, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        style = style, color = color)
 }
 
 @Composable

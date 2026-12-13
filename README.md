@@ -32,6 +32,8 @@ The apps connect to an existing OAbos server over HTTPS.
 
 Use **Watch on TV** in the phone app or the **TV** button on a website video to add it to your TV watch list.
 
+On TV, move between videos with the D-pad and press **OK** to play full screen. During playback, **OK** pauses or resumes, **Left/Right** seeks ten seconds, and **Up/Down** opens the playback controls. **Next** follows the list you opened. Press **Back** to hide the controls, then again to return to the selected video. Manage favorites and video downloads on your phone.
+
 ### Updates
 
 Phone and TV check for updates automatically on startup and daily in the background. To install an update, open **Settings → App updates → Update now** and confirm in Android's installer. Allow OAbos to install apps if prompted.

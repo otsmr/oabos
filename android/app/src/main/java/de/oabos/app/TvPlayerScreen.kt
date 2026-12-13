@@ -14,10 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,11 +29,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
 
 @Composable
@@ -49,12 +43,12 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
     val online = context.getSystemService(ConnectivityManager::class.java).activeNetwork != null
     val canPlay = file != null || (!app.downloadsOnly && online)
     val segments = rememberSponsorSegments(context, account.key, video.id, app.sponsorBlockEnabled, canPlay, online)
+    val next = app.upcoming(video).firstOrNull()
     val playerFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
     var playerFocused by remember { mutableStateOf(false) }
     var focusControls by remember { mutableStateOf(false) }
-    var controlsVisible by remember { mutableStateOf(true) }
-    var settings by remember { mutableStateOf(false) }
+    var controlsVisible by remember { mutableStateOf(false) }
     var interaction by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(false) }
     var control by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
@@ -65,20 +59,9 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
     val window = (context as? Activity)?.window
     DisposableEffect(window) {
         val keptAwake = (window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) ?: 0) != 0
-        if (window != null) {
-            WindowCompat.setDecorFitsSystemWindows(window, false)
-            WindowCompat.getInsetsController(window, window.decorView).apply {
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                hide(WindowInsetsCompat.Type.systemBars())
-            }
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
-            if (window != null) {
-                if (!keptAwake) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                WindowCompat.setDecorFitsSystemWindows(window, true)
-                WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
-            }
+            if (!keptAwake) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -101,9 +84,7 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
         showControls()
     }
 
-    LaunchedEffect(control != null) {
-        if (control != null) { withFrameNanos { }; playerFocus.requestFocus() }
-    }
+    LaunchedEffect(Unit) { playerFocus.requestFocus() }
     LaunchedEffect(controlsVisible, focusControls, control != null) {
         if (controlsVisible && focusControls && control != null) {
             withFrameNanos { }
@@ -111,15 +92,14 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
             focusControls = false
         }
     }
-    LaunchedEffect(playing) { if (!playing) controlsVisible = true }
-    LaunchedEffect(controlsVisible, playing, interaction, settings) {
-        if (controlsVisible && playing && !settings) {
+    LaunchedEffect(controlsVisible, playing, interaction) {
+        if (controlsVisible && playing) {
             delay(4500)
             hideControls()
         }
     }
     BackHandler {
-        if (controlsVisible) hideControls() else app.closePlayer()
+        if (controlsVisible && canPlay) hideControls() else app.closePlayer()
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(playerFocus)
@@ -128,6 +108,10 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
             if (event.type != KeyEventType.KeyDown) false else {
                 interaction++
                 when (event.key) {
+                    Key.MediaNext -> {
+                        if (event.nativeKeyEvent.repeatCount == 0) next?.let(app::playNext)
+                        true
+                    }
                     Key.MediaPlayPause -> { togglePlayback(); true }
                     Key.MediaPlay -> { control?.invoke(true); showControls(); true }
                     Key.MediaPause -> { control?.invoke(false); showControls(); true }
@@ -142,7 +126,10 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
                     }
                 }
             }
-        }.focusable().semantics { contentDescription = "Video player" }) {
+        }.focusable().semantics {
+            contentDescription = "Video player"
+            stateDescription = video.title
+        }) {
         if (canPlay) VideoPlayer(
             video, file, app.history[video.storageId]?.local?.resume ?: 0.0, false, segments,
             { app.playing?.let { it.storageId != video.storageId && app.downloadedVideo(it) == null } ?: true },
@@ -150,27 +137,10 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
             { app.ended(video) }, { playing = it }, { control = it }, Modifier.fillMaxSize(),
             onSeekControl = { seek = it }, remoteMode = true,
             onProgress = { seconds, length -> position = seconds; duration = length },
-        ) else Text("Download this video to watch offline.", Modifier.align(Alignment.Center), color = Color.White)
+        ) else Text("Connect to the internet to play this video.", Modifier.align(Alignment.Center), color = Color.White)
 
         AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut()) {
             Box(Modifier.fillMaxSize().semantics { contentDescription = "Playback controls" }) {
-                Row(
-                    Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .85f), Color.Transparent)))
-                        .padding(horizontal = 32.dp, vertical = 24.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp),
-                ) {
-                    TvPlaybackButton("Back to videos", onClick = app::closePlayer) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("NOW PLAYING", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.headlineSmall, color = Color.White)
-                        Text(video.channel, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .75f))
-                    }
-                }
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .92f))))
@@ -215,7 +185,10 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
                         },
                     )
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)) {
+                        TvPlaybackButton("Back to videos", onClick = app::closePlayer) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
+                        }
                         TvPlaybackButton("Rewind 10 seconds", seek != null, onClick = { seekBy(-10.0) }) { Text("−10") }
                         TvPlaybackButton(if (playing) "Pause" else "Play", control != null,
                             Modifier.focusRequester(playFocus), primary = true, onClick = ::togglePlayback) {
@@ -223,50 +196,14 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
                             else Icon(Icons.Default.PlayArrow, null, Modifier.size(32.dp))
                         }
                         TvPlaybackButton("Forward 10 seconds", seek != null, onClick = { seekBy(10.0) }) { Text("+10") }
-                        val next = app.upcoming(video).firstOrNull()
                         TvPlaybackButton("Next video", next != null, onClick = { next?.let(app::playNext) }) {
                             Icon(painterResource(R.drawable.ic_skip_next), null)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        if (!video.localOnly) {
-                            val favorite = app.feed?.favorites?.any { it.id == video.id } == true
-                            TvPlaybackButton(if (favorite) "Remove favorite" else "Add to favorites",
-                                online && !app.busy && !app.expired, onClick = { app.favorite(video); showControls() }) {
-                                Icon(Icons.Default.Favorite, null,
-                                    tint = if (favorite) MaterialTheme.colorScheme.primary else Color.White)
-                            }
-                        }
-                        val watched = app.isWatched(video)
-                        TvPlaybackButton(if (watched) "Watched" else "Mark as watched", !watched,
-                            onClick = { app.markWatched(listOf(video)); showControls() }) {
-                            Icon(Icons.Default.Check, null,
-                                tint = if (watched) MaterialTheme.colorScheme.primary else Color.White)
-                        }
-                        if (download == null) TvPlaybackButton("Download", online, onClick = {
-                            app.queueDownloads(listOf(video)) {}; showControls()
-                        }) { Icon(painterResource(R.drawable.ic_download), null) }
-                        TvPlaybackButton("Playback settings", onClick = { settings = true; showControls() }) {
-                            Icon(Icons.Default.Settings, null)
                         }
                     }
                 }
             }
         }
     }
-    if (settings) AlertDialog(
-        onDismissRequest = { settings = false; showControls(); playerFocus.requestFocus() },
-        title = { Text("Playback settings") },
-        text = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Text("Skip sponsors with SponsorBlock", Modifier.weight(1f))
-                Switch(app.sponsorBlockEnabled, { app.updateSponsorBlock(it) },
-                    Modifier.semantics { contentDescription = "SponsorBlock" })
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { settings = false; showControls(); playerFocus.requestFocus() }) { Text("Done") }
-        },
-    )
 }
 
 private fun playbackTime(seconds: Double) = formatVideoDuration(seconds.toLong().coerceAtLeast(0)).ifBlank { "0:00" }

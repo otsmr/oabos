@@ -19,7 +19,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 
-class AppController(private val context: Context, private val scope: CoroutineScope) {
+class AppController(
+    private val context: Context, private val scope: CoroutineScope, private val television: Boolean = false,
+) {
     private val sessions = SessionStore(context)
     private val store = AppStore.get(context)
     private val network = context.getSystemService(ConnectivityManager::class.java)
@@ -56,7 +58,13 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     var playing by mutableStateOf<Video?>(null)
         private set
     private var playbackList by mutableStateOf<List<Video>>(emptyList())
-    private var tvPlayback by mutableStateOf(false)
+    private enum class PlaybackQueue { AUTOPLAY, TV_WATCH_LIST, NONE }
+    private var playbackQueue by mutableStateOf(PlaybackQueue.NONE)
+    private val activeQueue: List<Video> get() = when (playbackQueue) {
+        PlaybackQueue.AUTOPLAY -> feed?.queue.orEmpty()
+        PlaybackQueue.TV_WATCH_LIST -> feed?.tvQueue.orEmpty()
+        PlaybackQueue.NONE -> emptyList()
+    }
     private var playedVideos by mutableStateOf(emptySet<String>())
     var playbackFile by mutableStateOf<Download?>(null)
         private set
@@ -435,8 +443,8 @@ class AppController(private val context: Context, private val scope: CoroutineSc
         }
     }
 
-    fun playFrom(video: Video, videos: List<Video>) {
-        tvPlayback = false
+    fun playFrom(video: Video, videos: List<Video>, autoplay: Boolean = !television) {
+        playbackQueue = if (autoplay) PlaybackQueue.AUTOPLAY else PlaybackQueue.NONE
         downloadsOnly = video.localOnly
         playbackList = videos
         playedVideos = emptySet()
@@ -444,7 +452,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     }
 
     fun playDownloaded(item: Download) {
-        tvPlayback = false
+        playbackQueue = PlaybackQueue.AUTOPLAY
         val key = account?.key ?: return
         if (downloads.media(key, item) == null) return
         val saved = items.filter { downloads.media(key, it) != null }.map(Download::video)
@@ -522,10 +530,10 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     }
 
     fun upcoming(video: Video): List<Video> {
-        val queue = if (tvPlayback) feed?.tvQueue.orEmpty() else feed?.queue.orEmpty()
+        val queue = activeQueue
         return upcomingVideos(video.id, queue, playbackList).filter {
             it.id !in playedVideos && (!downloadsOnly || downloadedVideo(it) != null) &&
-                (it in queue || !isWatched(it) || downloadsOnly || tvPlayback)
+                (television || it in queue || !isWatched(it) || downloadsOnly)
         }
     }
 
@@ -542,6 +550,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
         playedVideos = playedVideos + video.id
         details = ""
         detailViews = null
+        if (television) return
         val saved = account ?: return
         detailsJob = scope.launch {
             val cached = withContext(Dispatchers.IO) { store.videoDetails(saved.key, video.storageId) }
@@ -568,7 +577,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
         playbackList = emptyList()
         playedVideos = emptySet()
         downloadsOnly = false
-        tvPlayback = false
+        playbackQueue = PlaybackQueue.NONE
         details = ""
         detailViews = null
     }
@@ -578,11 +587,11 @@ class AppController(private val context: Context, private val scope: CoroutineSc
         val saved = account ?: return
         markWatched(listOf(video))
         val current = feed
-        val queue = current?.queue.orEmpty()
+        val queue = activeQueue
         val next = videosAfter(video.id, queue).firstOrNull {
             it.id !in playedVideos && (downloadedVideo(it) != null || (!downloadsOnly && network.activeNetwork != null))
         }
-        if (tvPlayback) {
+        if (playbackQueue == PlaybackQueue.TV_WATCH_LIST) {
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) { saved.client().api("tv_queue_remove", mapOf("id" to video.id)) }
@@ -590,16 +599,12 @@ class AppController(private val context: Context, private val scope: CoroutineSc
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { issue = explanation(e) }
             }
-        }
-        if (!video.localOnly && current != null && queue.any { it.id == video.id }) {
+        } else if (!video.localOnly && current != null && queue.any { it.id == video.id }) {
             store.completeQueueItem(saved.key, video.id)
             feed = current.copy(queue = current.queue.filterNot { it.id == video.id })
             ProgressSync.request(context)
         }
-        if (next != null) {
-            tvPlayback = false
-            playNext(next)
-        }
+        if (next != null) playNext(next)
     }
 
     fun isWatched(video: Video): Boolean = history[video.storageId]?.watched == true
@@ -616,8 +621,8 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     }
 
     fun playOnTv(video: Video) {
-        playFrom(video, feed?.tvQueue.orEmpty())
-        tvPlayback = true
+        playFrom(video, emptyList())
+        playbackQueue = PlaybackQueue.TV_WATCH_LIST
     }
 
     fun record(video: Video, seconds: Double, duration: Double, sync: Boolean) {
@@ -750,7 +755,7 @@ class AppController(private val context: Context, private val scope: CoroutineSc
     }
 
     private fun loadLocal(key: String): Local {
-        downloads.recoverFailed(key)
+        if (!television) downloads.recoverFailed(key)
         return Local(store.readFeed(key), store.watchHistory(key), store.downloads(key), store.readProfiles(key), store.videoDurations(key))
     }
 }

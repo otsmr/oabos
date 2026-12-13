@@ -37,8 +37,7 @@ internal fun Explore(
     onProfile: (Int) -> Unit,
     onChannel: (Channel) -> Unit,
     onBack: () -> Unit,
-    onVideo: (Video) -> Unit,
-    onDownload: (Video) -> Unit,
+    videoList: @Composable (List<Video>) -> Unit,
 ) {
     val server = app.account?.server.orEmpty()
     val subscribed = app.feed?.channels.orEmpty().map(Channel::youtubeId).toSet()
@@ -58,7 +57,7 @@ internal fun Explore(
                 ExploreHeading(shownChannel.name, shownChannel.avatar, server, onBack) {
                     SubscribeButton(shownChannel, shownChannel.youtubeId in subscribed, canEdit, app::subscribe)
                 }
-                VideoList(app.exploreVideos.filterNot(app::isWatched), app, false, emptyMap(), canEdit, onVideo, onDownload)
+                videoList(app.exploreVideos.filterNot(app::isWatched))
             }
             shownProfile != null -> ExploreChannels(shownProfile, server, subscribed, canEdit, onBack, onChannel, app::subscribe)
         }
