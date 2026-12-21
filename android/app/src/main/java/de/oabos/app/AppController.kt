@@ -15,6 +15,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
@@ -25,6 +27,7 @@ class AppController(
     private val sessions = SessionStore(context)
     private val store = AppStore.get(context)
     private val network = context.getSystemService(ConnectivityManager::class.java)
+    private val progressWrites = Mutex()
     private var detailsJob: Job? = null
     private var channelJob: Job? = null
     private var durationJob: Job? = null
@@ -48,6 +51,10 @@ class AppController(
     var items by mutableStateOf<List<Download>>(emptyList())
         private set
     var profiles by mutableStateOf<JSONArray?>(null)
+        private set
+    var exploreFeed by mutableStateOf<List<Video>>(emptyList())
+        private set
+    var exploreCursor by mutableStateOf<Cursor?>(null)
         private set
     var exploreVideos by mutableStateOf<List<Video>>(emptyList())
         private set
@@ -301,7 +308,8 @@ class AppController(
     internal suspend fun refreshTvQueue() {
         val saved = account ?: return
         val videos = withContext(Dispatchers.IO) { saved.client().tvQueue() }
-        if (account?.key == saved.key) feed?.let { setFeed(saved, it.copy(tvQueue = videos)) }
+        val current = feed ?: return
+        if (account?.key == saved.key && current.tvQueue != videos) setFeed(saved, current.copy(tvQueue = videos))
     }
 
     fun toggleTvQueue(video: Video) = setTvQueue(listOf(video), null)
@@ -409,13 +417,34 @@ class AppController(
         refreshAccount(saved)
     }
 
-    fun explore() = task {
+    fun explore() = loadExplore(null)
+
+    fun moreExplore() {
+        exploreCursor?.let(::loadExplore)
+    }
+
+    private fun loadExplore(before: Cursor?) = task {
         val saved = account ?: return@task
-        profiles = withContext(Dispatchers.IO) {
-            val found = saved.client().api("explore").optJSONArray("profiles") ?: JSONArray()
-            store.saveProfiles(saved.key, found)
-            found
+        val fields = mutableMapOf("feed" to "1")
+        if (before != null) {
+            fields["before_date"] = before.date.toString()
+            fields["before_id"] = before.id
         }
+        val previous = if (before == null) emptyList() else exploreFeed
+        val (response, videos) = withContext(Dispatchers.IO) {
+            val client = saved.client()
+            val result = client.api("explore", fields)
+            val page = client.videos(result)
+            if (before == null) {
+                result.optJSONArray("profiles")?.let { store.saveProfiles(saved.key, it) }
+                store.saveExploreFeed(saved.key, page)
+            }
+            result to sortVideos(previous + page)
+        }
+        if (account?.key != saved.key) return@task
+        if (before == null) profiles = response.optJSONArray("profiles")
+        exploreFeed = videos
+        exploreCursor = Cursor.read(response.optJSONObject("cursor")).takeUnless { it == before }
     }
 
     fun explore(channel: Channel) {
@@ -627,9 +656,17 @@ class AppController(
 
     fun record(video: Video, seconds: Double, duration: Double, sync: Boolean) {
         val saved = account ?: return
-        val entry = store.record(saved.key, video, seconds, duration)
-        history = history + (video.storageId to entry)
-        if (sync && !video.localOnly) ProgressSync.request(context)
+        // Keep SQLite off the playback thread and preserve write order on pause/exit.
+        scope.launch {
+            progressWrites.withLock {
+                val entry = withContext(Dispatchers.IO) { store.record(saved.key, video, seconds, duration) }
+                if (account?.key != saved.key) return@withLock
+                if (entry.revision > (history[video.storageId]?.revision ?: -1)) {
+                    history = history + (video.storageId to entry)
+                }
+                if (sync && !video.localOnly) ProgressSync.request(context)
+            }
+        }
     }
 
     fun queueDownloads(videos: List<Video>, onQueued: (Int) -> Unit) {
@@ -698,6 +735,8 @@ class AppController(
         history = emptyMap()
         items = emptyList()
         profiles = null
+        exploreFeed = emptyList()
+        exploreCursor = null
         channelJob?.cancel()
         exploreVideos = emptyList()
         expired = false
@@ -743,12 +782,14 @@ class AppController(
 
     private data class Local(
         val feed: Feed?, val history: Map<String, WatchEntry>, val items: List<Download>,
-        val profiles: JSONArray?, val durations: Map<String, Long>,
+        val profiles: JSONArray?, val exploreFeed: List<Video>, val durations: Map<String, Long>,
     ) {
         fun applyTo(app: AppController, highlight: Boolean = false): Int {
             app.history = history
             app.items = items
             app.profiles = profiles
+            app.exploreFeed = exploreFeed
+            app.exploreCursor = null
             app.cachedDurations = durations + app.cachedDurations
             return app.showFeed(feed, highlight)
         }
@@ -756,6 +797,7 @@ class AppController(
 
     private fun loadLocal(key: String): Local {
         if (!television) downloads.recoverFailed(key)
-        return Local(store.readFeed(key), store.watchHistory(key), store.downloads(key), store.readProfiles(key), store.videoDurations(key))
+        return Local(store.readFeed(key), store.watchHistory(key), store.downloads(key), store.readProfiles(key),
+            store.readExploreFeed(key), store.videoDurations(key))
     }
 }

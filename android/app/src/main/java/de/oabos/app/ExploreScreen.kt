@@ -16,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,9 +26,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.flow.first
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+
+// Keep this effect at the tab level so returning from playback preserves loaded pages.
+@Composable
+internal fun RefreshExploreOnEntry(app: AppController) {
+    LaunchedEffect(app.account?.key) {
+        snapshotFlow { app.busy }.first { !it }
+        if (!app.expired) app.explore()
+    }
+}
 
 @Composable
 internal fun Explore(
@@ -37,10 +49,36 @@ internal fun Explore(
     onProfile: (Int) -> Unit,
     onChannel: (Channel) -> Unit,
     onBack: () -> Unit,
-    videoList: @Composable (List<Video>) -> Unit,
+    showProfiles: Boolean,
+    onShowProfiles: (Boolean) -> Unit,
+    television: Boolean = false,
+    videoList: @Composable (videos: List<Video>, feed: Boolean) -> Unit,
 ) {
     val server = app.account?.server.orEmpty()
     val subscribed = app.feed?.channels.orEmpty().map(Channel::youtubeId).toSet()
+    if (profile == null && channel == null) {
+        Row(
+            Modifier.padding(horizontal = if (television) 0.dp else 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (television) {
+                TvButton("Videos", selected = !showProfiles) { onShowProfiles(false) }
+                TvButton("Profiles", selected = showProfiles) { onShowProfiles(true) }
+            } else {
+                ChoiceChip(!showProfiles, { onShowProfiles(false) }, "Videos")
+                ChoiceChip(showProfiles, { onShowProfiles(true) }, "Profiles")
+            }
+        }
+        if (!showProfiles) {
+            val videos = app.exploreFeed.filterNot { it.youtubeId in subscribed || app.isWatched(it) }
+            Column(Modifier.fillMaxSize().padding(horizontal = if (television) 0.dp else 16.dp)) {
+                if (!television) Spacer(Modifier.height(10.dp))
+                if (television && videos.isEmpty() && !app.busy) Text("No videos to discover yet.")
+                videoList(videos, true)
+            }
+            return
+        }
+    }
     AnimatedContent(
         targetState = profile to channel,
         modifier = Modifier.fillMaxSize(),
@@ -57,7 +95,7 @@ internal fun Explore(
                 ExploreHeading(shownChannel.name, shownChannel.avatar, server, onBack) {
                     SubscribeButton(shownChannel, shownChannel.youtubeId in subscribed, canEdit, app::subscribe)
                 }
-                videoList(app.exploreVideos.filterNot(app::isWatched))
+                videoList(app.exploreVideos.filterNot(app::isWatched), false)
             }
             shownProfile != null -> ExploreChannels(shownProfile, server, subscribed, canEdit, onBack, onChannel, app::subscribe)
         }

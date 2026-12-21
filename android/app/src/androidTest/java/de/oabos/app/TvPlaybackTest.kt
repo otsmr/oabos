@@ -26,6 +26,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
@@ -49,21 +50,25 @@ class TvPlaybackTest {
                 durationSeconds = 90, views = 123)
         }
         AppStore.get(context).saveFeed(account.key, Feed(account.userId, videos, emptyList(), null, JSONObject(),
-            queue = listOf(videos.last())))
+            queue = listOf(videos.last()), tvQueue = listOf(videos.last())))
         sessions.save(account)
         try {
             ActivityScenario.launch(TvActivity::class.java).use { scenario ->
-                compose.waitUntil(15_000) { runCatching { compose.onNodeWithText("Feed").assertIsDisplayed() }.isSuccess }
+                val first = compose.onNodeWithContentDescription("Play Grid sample 0")
+                compose.waitUntil(15_000) { runCatching { first.assertIsDisplayed() }.isSuccess }
                 compose.onNodeWithText("Downloads").assertDoesNotExist()
                 compose.onNodeWithText("Settings").performClick()
                 compose.onNodeWithText("Download quality").assertDoesNotExist()
                 compose.onNodeWithText("App updates").assertIsDisplayed()
                 compose.onNodeWithText("Done").performClick()
                 val remote = InstrumentationRegistry.getInstrumentation()
+                // Switch touch-capable emulators into D-pad input mode.
                 remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
-                compose.onNodeWithText("Feed").performClick()
+                compose.onNodeWithText("TV watch list").performClick()
+                first.assertDoesNotExist()
+                compose.onNodeWithContentDescription("Play Grid sample 9").assertIsDisplayed()
+                remote.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 assertNoVideoActions()
-                val first = compose.onNodeWithContentDescription("Play Grid sample 0")
                 val second = compose.onNodeWithContentDescription("Play Grid sample 1")
                 first.assertIsDisplayed()
                 second.assertIsDisplayed()
@@ -92,7 +97,34 @@ class TvPlaybackTest {
                     val web = requireNotNull(decor.findPlayer(WebView::class.java))
                     assertEquals(decor.width, web.width)
                     assertEquals(decor.height, web.height)
+                    // Simulate an iframe that reports its old time even after seekTo.
+                    web.loadDataWithBaseURL("https://de.oabos.test/", """
+                        <script>
+                            window.oabosSample = () => [20, 90, 2, 0];
+                            window.seeks = [];
+                            window.oabosSeek = seconds => seeks.push(seconds);
+                        </script>
+                    """.trimIndent(), "text/html", "UTF-8", null)
                 }
+                remote.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_PAUSE)
+                compose.waitUntil(5000) {
+                    runCatching { compose.onNodeWithText("0:20").assertIsDisplayed() }.isSuccess
+                }
+                repeat(3) { remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT) }
+                val seeks = AtomicReference<String>()
+                fun awaitSeeks(expected: String) {
+                    compose.waitUntil(5000) {
+                        scenario.onActivity { activity ->
+                            activity.window.decorView.findPlayer(WebView::class.java)
+                                ?.evaluateJavascript("window.seeks", seeks::set)
+                        }
+                        seeks.get() == expected
+                    }
+                }
+                awaitSeeks("[50]")
+                compose.onNodeWithText("0:50").assertIsDisplayed()
+                repeat(2) { remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT) }
+                awaitSeeks("[50,30]")
                 remote.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
                 compose.onNodeWithContentDescription("Playback controls").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Next video").assertIsDisplayed()
@@ -182,10 +214,10 @@ class TvPlaybackTest {
                         instrumentation.uiAutomation.takeScreenshot().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
                     }
                 }
-                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+                repeat(3) { instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT) }
                 compose.waitUntil(3000) {
                     var sought = false
-                    scenario.onActivity { sought = (player?.currentPosition ?: 0) >= 14000 }
+                    scenario.onActivity { sought = (player?.currentPosition ?: 0) >= 34000 }
                     sought
                 }
                 instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_PLAY)
@@ -210,10 +242,10 @@ class TvPlaybackTest {
                     .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
                 var beforeSeek = 0L
                 scenario.onActivity { beforeSeek = player?.currentPosition ?: 0L }
-                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+                repeat(2) { instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT) }
                 compose.waitUntil(3000) {
                     var sought = false
-                    scenario.onActivity { sought = (player?.currentPosition ?: beforeSeek) <= beforeSeek - 9000 }
+                    scenario.onActivity { sought = (player?.currentPosition ?: beforeSeek) <= beforeSeek - 19000 }
                     sought
                 }
                 // Back dismisses the overlay first, then returns to the grid.

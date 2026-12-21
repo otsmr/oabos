@@ -12,6 +12,8 @@ Phone and TV suppress YouTube captions when the embedded player loads, changes p
 
 Use the OABOS website to sign in with or create a passkey. The app can remove existing passkeys and exposes password reset links when the server grants the account admin access. Native passkey sign-in requires the server to associate its domain with the signed Android app and accept its WebAuthn origin.
 
+Explore requests `explore` with `feed=1` for the public profiles and the first page of videos. The server merges its channel caches, excludes the viewer’s subscriptions and watched videos, and returns a cursor for older pages. The app caches the first page per account for offline use and rechecks local subscriptions and watched status when displaying it. The Profiles button opens the original profile directory. Older clients can still request `explore` without `feed` for the directory alone.
+
 ## Build and install
 
 Use JDK 17, Gradle 8.9, Android SDK 35, and Build Tools 35.0.0.
@@ -67,7 +69,7 @@ Codes expire after ten minutes and can be consumed once. The server stores hashe
 
 The TV watch list is stored separately in `data/user/<id>/tv_queue.json`, with locked additions/removals so other devices cannot overwrite concurrent changes. It is shared by TVs signed into the same account and refreshes every ten seconds while the TV is visible. Completed videos leave the TV watch list and playback continues with the next item in that list. On TV, the phone's Autoplay queue is used only when playing from the Autoplay section.
 
-The top row switches between the TV watch list, Feed, Explore, Favorites, Autoplay and History. Every video in these sections has one remote focus target, including its thumbnail, duration, progress, title and channel. Use the D-pad to move between cards and OK to play. Returning from the player restores the selected card or the nearest remaining position if the video has left the list. Manage lists from the phone or website. Video downloads and download settings are available on the phone.
+The TV app opens on Feed. The top row switches between Feed, TV watch list, Explore, Favorites, Autoplay and History. Back from another top-level tab returns to Feed. Every video in these sections has one remote focus target, including its thumbnail, duration, progress, title and channel. Use the D-pad to move between cards and OK to play. Returning from the player restores the selected card or the nearest remaining position if the video has left the list. Manage lists from the phone or website. Video downloads and download settings are available on the phone.
 
 TV playback fills the screen, hides Android's system bars and keeps the display awake. Each video starts with the picture alone. The custom TV controls appear on demand over the bottom of the video, with a seekable timeline, time indicators and playback buttons. They hide automatically during playback and stay visible while paused. The title is available to screen readers. While the video has focus, press Left/Right to seek ten seconds, OK to play/pause, or Up/Down to focus the controls. Back hides the controls first, then returns to the feed. Media play/pause, seek and Next buttons also work. Open Settings in the top row to toggle SponsorBlock, check for updates or sign out. SponsorBlock is enabled by default on a new TV installation. TV uses the shared in-app player and progress synchronization. Existing local files remain playable.
 

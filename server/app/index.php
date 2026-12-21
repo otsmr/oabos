@@ -130,7 +130,7 @@ if (!$show_auth) {
     <link rel="icon" type="image/svg+xml" href="img/logo.svg">
     <link rel="alternate icon" type="image/png" href="img/logo.png">
     <link rel="stylesheet" href="own.css?v=2.11.0">
-    <link rel="stylesheet" href="style.css?v=2.11.2">
+    <link rel="stylesheet" href="style.css?v=2.14.0">
     <script>
         // Applied before the first paint, so a resized sidebar does not jump
         try {
@@ -379,9 +379,7 @@ if (!$show_auth) {
                     </div>
                 </div>
 
-                <?php if (!empty($yt_abos)): ?>
-                    <nav class="chip-bar" id="chipBar" aria-label="Filter"></nav>
-                <?php endif; ?>
+                <nav class="chip-bar" id="chipBar" aria-label="Filter"></nav>
 
                 <div class="feed-progress" id="feedProgress" hidden>
                     <span class="feed-progress-bar" id="feedProgressBar"></span>
@@ -391,13 +389,13 @@ if (!$show_auth) {
             <div class="feed-wrapper">
                 <div id="feedViews">
                 <?php if (empty($yt_abos)): ?>
-                    <div class="empty-state">
+                    <div class="empty-state" id="noChannels">
                         <div class="empty-state-icon"><?php echo icon("subscriptions", 32); ?></div>
                         <h2>Noch keine Kanäle</h2>
                         <p>Füge deinen ersten YouTube-Kanal hinzu. Neue Videos erscheinen dann hier, ohne Werbung und ohne Algorithmus.</p>
                         <button type="button" class="button button-primary clickable" data-action="add-channel"><?php echo icon("add"); ?>Kanal hinzufügen</button>
                     </div>
-                <?php else: ?>
+                <?php endif; ?>
                     <ul class="feed-grid" id="feedGrid">
                         <?php foreach ($feed_page["videos"] as $item): ?>
                             <?php echo render_video_card($item, $avatar_urls[$item->channel_id] ?? null); ?>
@@ -420,7 +418,7 @@ if (!$show_auth) {
                     <div class="feed-more" id="feedMore" aria-label="Weitere Videos werden geladen" hidden>
                         <span class="feed-status-spinner" aria-hidden="true"></span>
                     </div>
-                    <div class="empty-state" id="feedEmpty" <?php echo empty($feed) && empty($stale_channel_ids) ? "" : "hidden"; ?>>
+                    <div class="empty-state" id="feedEmpty" <?php echo !empty($yt_abos) && empty($feed) && empty($stale_channel_ids) ? "" : "hidden"; ?>>
                         <div class="empty-state-icon"><?php echo icon("subscriptions", 32); ?></div>
                         <h2>Keine neuen Videos</h2>
                         <p>Hier erscheinen neue Videos deiner Kanäle.</p>
@@ -449,12 +447,22 @@ if (!$show_auth) {
                         <h2>Noch keine Favoriten</h2>
                         <p>Tippe bei einem Video auf den Stern, um es hier aufzuheben. Favoriten bleiben auch dann, wenn das Video längst aus dem Feed verschwunden ist.</p>
                     </div>
-                <?php endif; ?>
                 </div>
 
                 <!-- Explore: public subscriptions of other accounts, rendered by main.js -->
                 <section class="explore" id="exploreView" hidden>
-                    <ul class="explore-grid" id="exploreProfiles"></ul>
+                    <div class="explore-modes" role="group" aria-label="Ansicht">
+                        <button type="button" class="button button-secondary clickable" id="exploreFeedButton" aria-pressed="true"><?php echo icon("play", 18); ?>Videos</button>
+                        <button type="button" class="button button-secondary clickable" id="exploreProfilesButton" aria-pressed="false"><?php echo icon("people", 18); ?>Profile</button>
+                    </div>
+                    <div id="exploreFeed">
+                        <ul class="feed-grid" id="exploreFeedGrid" data-title="Entdecken"></ul>
+                        <div class="feed-more" id="exploreMore" hidden>
+                            <button type="button" class="button button-secondary clickable">Mehr laden</button>
+                        </div>
+                        <p class="feed-empty" id="exploreFeedEmpty" hidden>Keine neuen Videos aus öffentlichen Abos.</p>
+                    </div>
+                    <ul class="explore-grid" id="exploreProfiles" hidden></ul>
 
                     <div id="exploreProfile" hidden>
                         <button type="button" class="explore-back clickable" id="exploreBack"><?php echo icon("arrow_back", 18); ?>Alle Profile</button>
@@ -545,6 +553,9 @@ if (!$show_auth) {
                         </button>
                         <button type="button" class="player-btn player-star-btn clickable" data-player-action="star" aria-pressed="false" title="Zu Favoriten hinzufügen">
                             <?php echo icon("star"); ?><?php echo icon("star_filled"); ?><span class="player-btn-label">Favorit</span>
+                        </button>
+                        <button type="button" class="player-btn player-btn-icon clickable" data-mark-watched="" aria-label="Als gesehen markieren" title="Als gesehen markieren">
+                            <?php echo icon("watched"); ?>
                         </button>
                         <a class="player-btn clickable" id="playerYoutubeLink" href="https://www.youtube.com/" target="_blank" rel="noopener noreferrer" title="Auf YouTube öffnen">
                             <?php echo icon("open_external"); ?><span class="player-btn-label">YouTube</span>
@@ -658,6 +669,13 @@ if (!$show_auth) {
                         </span>
                         <span class="settings-link-arrow" aria-hidden="true"><?php echo icon("chevron_down"); ?></span>
                     </a>
+                    <label class="settings-row">
+                        <span class="settings-copy">
+                            <span class="settings-label" id="sponsorBlockLabel">SponsorBlock</span>
+                            <span class="settings-hint" id="sponsorBlockHint">Sponsorensegmente in diesem Browser automatisch überspringen.</span>
+                        </span>
+                        <input type="checkbox" class="switch" id="sponsorBlockToggle" role="switch" aria-labelledby="sponsorBlockLabel" aria-describedby="sponsorBlockHint" checked>
+                    </label>
                     <label class="settings-row">
                         <span class="settings-copy">
                             <span class="settings-label" id="publicSubscriptionsLabel">Abos öffentlich</span>
@@ -781,7 +799,8 @@ if (!$show_auth) {
             ]); ?>;
         </script>
     <?php endif; ?>
-    <script src="main.js?v=2.12.0" defer></script>
+    <script src="sponsorblock.js?v=2.13.0" defer></script>
+    <script src="main.js?v=2.14.0" defer></script>
     <script src="own-apps.js?v=1.0.0" defer></script>
 
 </body>

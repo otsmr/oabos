@@ -186,6 +186,12 @@ class AppStore private constructor(context: Context) :
     fun saveProfiles(account: String, profiles: JSONArray) =
         put("cache", "name", account, "explore", profiles.toString())
 
+    fun readExploreFeed(account: String): List<Video> =
+        get("cache", "name", account, "explore-feed")?.let { JSONArray(it).objects().map(Video::read) }.orEmpty()
+
+    fun saveExploreFeed(account: String, videos: List<Video>) =
+        put("cache", "name", account, "explore-feed", videos.videoJson().toString())
+
     fun readChannel(account: String, channelId: String): List<Video>? =
         get("cache", "name", account, "explore:$channelId")?.let { JSONArray(it).objects().map(Video::read) }
 

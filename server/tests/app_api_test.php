@@ -131,6 +131,67 @@ try {
     $check($status === 200 && !str_contains($json['html'], 'data-video-id="v0000000000"') &&
         str_contains($json['html'], 'data-video-id="v0000000001"'), 'Browser channel view included a watched video.');
 
+    $check(str_contains($html, 'data-mark-watched="v0000000001"') && str_contains($html, 'id="sponsorBlockToggle"'),
+        'Browser watched button or SponsorBlock setting is missing.');
+    [$status, $json] = $request(['type' => 'mark_watched', 'ids' => 'v0000000001'], $phone, '/api/public.php');
+    $check($status === 200 && $json['ok'] === true, 'Browser could not mark a video as watched.');
+    [$status, $json] = $request(['type' => 'bootstrap'], $phone);
+    $check(in_array('v0000000001', $json['watched'], true), 'Browser watched state did not reach Android.');
+
+    $users = \OAbos\JsonStorage::read("$root/data/users.json");
+    $users[] = ['user_id' => '3', 'username' => 'third', 'password' => password_hash('third-password', PASSWORD_DEFAULT), 'admin' => false];
+    $write('users.json', $users);
+    mkdir("$root/data/user/3", 0700, true);
+    $write('user/3/settings.json', ['public_subscriptions' => false]);
+    [$status, $json, $new_user] = $request(['type' => 'authenticate', 'username' => 'third', 'password' => 'third-password']);
+    [$status, , , $empty_home] = $request([], $new_user, '/index.php', 'GET');
+    $check($status === 200 && str_contains($empty_home, 'id="exploreFeedGrid"') &&
+        str_contains($empty_home, 'id="starredGrid"') && str_contains($empty_home, 'id="watchLaterGrid"'),
+        'A viewer without subscriptions cannot save discoveries.');
+
+    $public_id = 'UC' . str_repeat('b', 22);
+    $public_url = "https://www.youtube.com/feeds/videos.xml?channel_id=$public_id";
+    $other = ['id' => '902', 'name' => 'New channel', 'url' => $public_url];
+    $write('user/2/feed.json', [['id' => '901', 'name' => 'Shared channel', 'url' => $url], $other]);
+    $public_videos = [];
+    for ($i = 0; $i < 61; $i++) {
+        $public_videos[] = ['id' => sprintf('b%010d', $i), 'title' => "Discovery $i",
+            'date' => date('c', 1700000000 - $i), 'description' => 'Public video', 'duration' => 80];
+    }
+    $write('cache/' . md5('channel:' . $public_url) . '.cache', array_merge($public_videos, [$videos[1]]));
+    $write('user/2/watched.json', ['b0000000000' => true]);
+    $explore = ['type' => 'explore', 'feed' => '1'];
+    [$status, $json] = $request($explore, $phone);
+    $check($status === 200 && count($json['videos']) === 60 && $json['total'] === 61 &&
+        $json['videos'][0]['id'] === 'b0000000000', 'Explore included followed or watched videos, or used another account’s history.');
+    $check($json['videos'][0]['youtube_id'] === $public_id && $json['videos'][0]['channel_id'] === '',
+        'Explore used a private subscription ID.');
+    $check(count($json['profiles']) === 1 && count($json['profiles'][0]['channels']) === 2,
+        'Shared subscriptions should remain visible in Profiles.');
+    $next = $explore + ['before_date' => $json['cursor']['date'], 'before_id' => $json['cursor']['id']];
+    [$status, $json] = $request($next, $phone);
+    $check(array_column($json['videos'], 'id') === ['b0000000060'] && $json['cursor'] === null, 'Explore pagination failed.');
+    [$status, $json] = $request($explore, $phone, '/api/public.php');
+    $check(substr_count($json['html'], 'data-video-id=') === 60 && str_contains($json['html'], 'data-youtube-id="' . $public_id . '"')
+        && !str_contains($json['html'], 'data-video-id="v'), 'Explore browser cards did not match the mobile feed.');
+    [$status, $json] = $request(['type' => 'explore'], $phone);
+    $check(isset($json['profiles']) && !isset($json['videos']), 'Legacy Explore response changed.');
+    $write('user/2/settings.json', ['public_subscriptions' => false]);
+    [$status, $json] = $request($explore, $phone);
+    $check($json['videos'] === [] && $json['profiles'] === [], 'Private subscriptions appeared in Explore.');
+    $write('user/2/watched.json', []);
+    $write('user/2/settings.json', ['public_subscriptions' => true]);
+    $write('user/3/settings.json', ['public_subscriptions' => true]);
+    $third_url = 'https://www.youtube.com/feeds/videos.xml?channel_id=UC' . str_repeat('c', 22);
+    $write('user/3/feed.json', [$other, ['id' => '903', 'name' => 'Third channel', 'url' => $third_url]]);
+    $write('cache/' . md5('channel:' . $third_url) . '.cache', [
+        ['id' => 'c0000000000', 'title' => 'Newest', 'date' => date('c', 1700000001), 'duration' => 80]
+    ]);
+    [$status, $json] = $request($explore, $phone);
+    $check($json['total'] === 62 && $json['videos'][0]['id'] === 'c0000000000' &&
+        $json['videos'][1]['id'] === 'b0000000000', 'Public feeds were not merged in date order with duplicates removed.');
+    $write('user/3/settings.json', ['public_subscriptions' => false]);
+
     [$status, $pairing] = $request(['type' => 'device_start']);
     $check($status === 200 && strlen($pairing['device_code']) === 64 && strlen($pairing['user_code']) === 9, 'Pairing code creation failed.');
     $stored = \OAbos\JsonStorage::read("$root/data/device_pairings.json");

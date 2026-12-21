@@ -351,11 +351,17 @@ switch ((string) $_POST["type"]) {
         die(json_encode(["passkeys" => $odmin->get_passkeys()]));
         break;
 
-    // Other accounts that share their subscriptions; only names, channels and groups leave the server
+    // Older clients request just the directory. Feed pages use the same public subscriptions.
     case "explore":
         require_once __DIR__ . "/view.php";
 
+        $with_videos = ($_POST["feed"] ?? "") === "1";
+        $before = $with_videos && isset($_POST["before_date"]) ? [
+            "date" => (int) $_POST["before_date"],
+            "id" => (string) ($_POST["before_id"] ?? ""),
+        ] : null;
         $profiles = [];
+        $public_channels = [];
         foreach ($odmin->get_user_names() as $user_id => $user_name) {
             $user_id = (string) $user_id;
             if ($user_id === (string) $odmin->session->user_id || !DB::exists($user_id)) continue;
@@ -366,13 +372,20 @@ switch ((string) $_POST["type"]) {
             $channels = [];
             $youtube_ids = [];
             foreach ($other->get_content() ?: [] as $yt_abo) {
+                $youtube_id = youtube_channel_id($yt_abo);
+                if ($youtube_id === null) continue;
+                if ($with_videos) {
+                    // Use the canonical cache without exposing anyone else's subscription ID.
+                    $public_channels[$youtube_id] ??= youtube_channel_abo($youtube_id, $yt_abo->name);
+                }
+                if ($before !== null) continue;
                 $channel = channel_info($yt_abo);
-                if ($channel["youtube_id"] === null) continue;
                 $youtube_ids[$channel["id"]] = $channel["youtube_id"];
                 unset($channel["id"]);
                 $channels[] = $channel;
             }
 
+            if ($before !== null) continue;
             // Groups list their channels by YouTube id, so the subscription ids stay here too
             $groups = [];
             foreach ($other->get_groups() as $group) {
@@ -391,8 +404,24 @@ switch ((string) $_POST["type"]) {
                 "groups" => $groups,
             ];
         }
-        die(json_encode(["profiles" => $profiles]));
-        break;
+        $result = $before === null ? ["profiles" => $profiles] : [];
+        if ($with_videos) {
+            foreach ($db->get_content() ?: [] as $own) unset($public_channels[youtube_channel_id($own)]);
+            $videos = build_feed(array_values($public_channels), false)["videos"];
+            $videos = unwatched_feed($videos, $db->get_watched());
+            $page = feed_page($videos, $before);
+            $result["cursor"] = $page["cursor"];
+            $result["total"] = count($videos);
+            if (defined('OABOS_APP_API')) {
+                $result["videos"] = array_map('app_video', $page["videos"]);
+            } else {
+                $result["html"] = implode("", array_map(function ($video) use ($public_channels) {
+                    $video->img = "/img/youtube.php?id=" . rawurlencode($video->id);
+                    return render_video_card($video, channel_avatar_url($public_channels[$video->youtube_id]));
+                }, $page["videos"]));
+            }
+        }
+        die(json_encode($result));
 
     // Videos cached before descriptions were stored return null until their channel is downloaded again.
     // Videos of channels opened in the explore view come with the YouTube channel id instead.

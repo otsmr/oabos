@@ -3,6 +3,7 @@ package de.oabos.app
 import android.content.ComponentName
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -84,6 +85,8 @@ internal fun VideoPlayer(
     var saved by remember(video.id, file) { mutableStateOf<Double?>(null) }
     var ticks by remember(video.id, file) { mutableStateOf(0) }
     var finished by remember(video.id, file) { mutableStateOf(false) }
+    val remoteSeek = remember(video.id, file) { RemoteSeek() }
+    var ready by remember(video.id, file) { mutableStateOf(false) }
     var lastSponsorTarget by remember(video.id, file) { mutableStateOf<Double?>(null) }
 
     DisposableEffect(video.id, file) {
@@ -124,6 +127,8 @@ internal fun VideoPlayer(
     }
 
     fun update(value: PlaybackSample, seek: (Double) -> Unit) {
+        ready = true
+        if (!remoteSeek.accept(value.seconds, value.duration, SystemClock.elapsedRealtime())) return
         if (value.playing) {
             val target = sponsorSkipTarget(activeSponsorSegments, value.seconds, value.duration)
             if (target != lastSponsorTarget) {
@@ -166,19 +171,32 @@ internal fun VideoPlayer(
                 web?.evaluateJavascript("window.$command && window.$command()", null)
             }
         }
-        if (player != null || web != null) registerSeek { delta ->
+        if (remoteMode && (player != null || web != null)) registerSeek { delta ->
             val seconds = player?.currentPosition?.div(1000.0) ?: sample?.seconds ?: start
-            val target = (seconds + delta).coerceIn(0.0, sample?.duration ?: Double.MAX_VALUE)
-            sample = sample?.copy(seconds = target)
-            sample?.let { notifyProgress(target, it.duration) }
-            if (player != null) player.seekTo((target * 1000).toLong())
-            else web?.evaluateJavascript("window.oabosSeekBy && window.oabosSeekBy($delta)", null)
+            val duration = sample?.duration ?: video.durationSeconds.toDouble()
+            val target = remoteSeek.move(seconds, delta, duration)
+            notifyProgress(target, duration)
         }
         onDispose {
             player?.removeListener(observer)
             registerControl(null)
             registerSeek(null)
         }
+    }
+
+    // Show each step immediately, but only ask the decoder to seek once per burst.
+    val pendingSeek = remoteSeek.pending
+    LaunchedEffect(remoteSeek, pendingSeek, ready) {
+        if (pendingSeek == null || !ready) return@LaunchedEffect
+        delay(180)
+        if (remoteSeek.pending !== pendingSeek) return@LaunchedEffect
+        val player = localPlayer
+        val pendingTarget = pendingSeek.seconds
+        pendingSeek.sentAt = SystemClock.elapsedRealtime()
+        // A pause or exit can arrive before the first post-seek sample.
+        sample = sample?.copy(seconds = pendingTarget, ended = false)
+        if (player != null) player.seekTo((pendingTarget * 1000).toLong())
+        else web?.evaluateJavascript("window.oabosSeek && window.oabosSeek($pendingTarget)", null)
     }
 
     DisposableEffect(lifecycle) {
@@ -305,20 +323,17 @@ private fun playerHtml(packageName: String, id: String, position: Int, remoteMod
                 events: {
                     onReady: () => disableCaptions(),
                     onApiChange: () => disableCaptions(false),
-                    onStateChange: () => disableCaptions(),
+                    onStateChange: event => { if (event.data === 1 || event.data === 5) disableCaptions(); },
                     onError: event => { playbackError = event.data; }
                 }
             });
         }
         window.oabosSample = () => {
-            disableCaptions(false);
             return [player?.getCurrentTime?.() ?? null, player?.getDuration?.() ?? null,
                     player?.getPlayerState?.() ?? -1, playbackError];
         };
         window.oabosPlay = () => { player?.playVideo?.(); };
         window.oabosPause = () => { player?.pauseVideo?.(); };
         window.oabosSeek = (seconds) => { player?.seekTo?.(seconds, true); };
-        window.oabosSeekBy = (delta) => { const time = player?.getCurrentTime?.();
-            if (Number.isFinite(time)) player?.seekTo?.(Math.max(0, Math.min(time + delta, player?.getDuration?.() || time + delta)), true); };
     </script><script src="https://www.youtube.com/iframe_api"></script></body></html>
 """.trimIndent()

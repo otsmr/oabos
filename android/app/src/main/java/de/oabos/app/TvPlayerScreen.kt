@@ -43,7 +43,7 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
     val online = context.getSystemService(ConnectivityManager::class.java).activeNetwork != null
     val canPlay = file != null || (!app.downloadsOnly && online)
     val segments = rememberSponsorSegments(context, account.key, video.id, app.sponsorBlockEnabled, canPlay, online)
-    val next = app.upcoming(video).firstOrNull()
+    val next by remember(video) { derivedStateOf { app.upcoming(video).firstOrNull() } }
     val playerFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
     var playerFocused by remember { mutableStateOf(false) }
@@ -53,7 +53,8 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
     var playing by remember { mutableStateOf(false) }
     var control by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
     var seek by remember { mutableStateOf<((Double) -> Unit)?>(null) }
-    var position by remember { mutableStateOf(app.history[video.storageId]?.local?.resume ?: 0.0) }
+    val resume = remember(video, file) { app.history[video.storageId]?.local?.resume ?: 0.0 }
+    var position by remember { mutableStateOf(resume) }
     var duration by remember { mutableStateOf(video.durationSeconds.toDouble()) }
 
     val window = (context as? Activity)?.window
@@ -131,7 +132,7 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
             stateDescription = video.title
         }) {
         if (canPlay) VideoPlayer(
-            video, file, app.history[video.storageId]?.local?.resume ?: 0.0, false, segments,
+            video, file, resume, false, segments,
             { app.playing?.let { it.storageId != video.storageId && app.downloadedVideo(it) == null } ?: true },
             { seconds, length, sync -> app.record(video, seconds, length, sync) },
             { app.ended(video) }, { playing = it }, { control = it }, Modifier.fillMaxSize(),

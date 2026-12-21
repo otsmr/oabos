@@ -266,11 +266,13 @@ class MainActivity : ComponentActivity() {
         var showFeedDetails by remember { mutableStateOf(false) }
         var selected by remember(app.account?.key) { mutableStateOf<Map<String, Video>>(emptyMap()) }
         val selecting = selected.isNotEmpty()
+        var showProfiles by rememberSaveable { mutableStateOf(false) }
         var profileIndex by rememberSaveable { mutableStateOf<Int?>(null) }
         var discoveryChannel by remember { mutableStateOf<Channel?>(null) }
         var avatarChannelOrigin by remember { mutableStateOf<Tab?>(null) }
         var library by rememberSaveable { mutableStateOf(Library.FAVORITES) }
         val feedScroll = rememberLazyGridState()
+        val exploreScroll = rememberLazyGridState()
         val hapticFeedback = LocalHapticFeedback.current
         val accessibility = LocalAccessibilityManager.current
         val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -312,6 +314,7 @@ class MainActivity : ComponentActivity() {
             if (playing == null) exitFullscreen()
         }
         val canEdit = online && !app.expired && !app.busy
+        if (tab == Tab.EXPLORE && account != null && online && avatarChannelOrigin == null) RefreshExploreOnEntry(app)
         val loaded = remember(current) { current?.videos.orEmpty().associateBy(Video::id) }
         val desiredFeed = remember(current?.videos, current?.groups, filter, app.history) {
             val group = current?.groups?.find { "group:${it.id}" == filter }
@@ -338,7 +341,12 @@ class MainActivity : ComponentActivity() {
             tab = next
             settings = false
             selected = emptyMap()
-            if (next == Tab.EXPLORE && app.profiles == null && canEdit) app.explore()
+            if (next == Tab.EXPLORE) {
+                showProfiles = false
+                profileIndex = null
+                discoveryChannel = null
+                avatarChannelOrigin = null
+            }
         }
 
         fun browseOrSelect(video: Video, source: List<Video>) {
@@ -405,6 +413,7 @@ class MainActivity : ComponentActivity() {
                     avatarChannelOrigin?.let(::switchTab)
                 }
                 profileIndex != null -> profileIndex = null
+                tab == Tab.EXPLORE && showProfiles -> showProfiles = false
                 tab != Tab.FEED -> switchTab(Tab.FEED)
             }
         }
@@ -532,15 +541,28 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            Tab.EXPLORE -> {
+                            Tab.EXPLORE -> Column(Modifier.fillMaxSize()) {
                                 val profile = profileIndex?.let { app.profiles?.optJSONObject(it) }
                                 Explore(app, profile, discoveryChannel, canEdit,
                                     onProfile = { profileIndex = it },
                                     onChannel = { discoveryChannel = it; app.explore(it) },
                                     onBack = ::back,
-                                ) { videos ->
-                                    VideoList(videos, app, false, emptyMap(), canEdit,
-                                        { app.playFrom(it, app.exploreVideos) }, ::downloadVideo)
+                                    showProfiles = showProfiles,
+                                    onShowProfiles = { showProfiles = it; selected = emptyMap() },
+                                ) { videos, combined ->
+                                    VideoList(videos, app, selecting, selected, canEdit,
+                                        { browseOrSelect(it, videos) }, ::downloadVideo,
+                                        state = if (combined) exploreScroll else rememberLazyGridState(),
+                                        onChannel = if (combined) ::openChannel else null,
+                                        onSelect = if (selecting) null else { video ->
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            selected = mapOf(video.id to video)
+                                        },
+                                    ) {
+                                        if (combined && app.exploreCursor != null) {
+                                            ActionButton(enabled = canEdit, onClick = app::moreExplore) { Text("Load more") }
+                                        }
+                                    }
                                 }
                             }
                             Tab.DOWNLOADS -> DownloadScreen(app, account, canEdit, ::downloadVideo)
@@ -570,7 +592,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    AnimatedVisibility(selecting && tab == Tab.FEED && !settings) {
+                    AnimatedVisibility(selecting && (tab == Tab.FEED || tab == Tab.EXPLORE) && !settings) {
                         BatchVideoActions(selected.values.toList(), app, canEdit, ::queueDownloads) { selected = emptyMap() }
                     }
                 }

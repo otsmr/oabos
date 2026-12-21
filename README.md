@@ -12,6 +12,16 @@ YouTube subscriptions as a plain feed, with a self-hosted web server and an Andr
 - An Android TV app with remote controls, easy pairing, and a TV watch list managed from your phone or the website.
 - Built-in app updates from GitHub Releases on both phone and TV.
 
+## Explore
+
+**Explore** (**Entdecken** on the website) opens a newest-first feed of unwatched videos from other people’s public subscriptions. Channels you already follow are excluded. Choose **Profiles** (**Profile**) at the top to browse public subscriptions and groups by person.
+
+## Web playback
+
+Use the eye icon on a thumbnail or in the player to mark a video as watched. It leaves the feed and Explore, while favorites and autoplay entries stay in their lists. Watched status syncs with Android.
+
+SponsorBlock skips sponsor segments by default. Change it in **Einstellungen → SponsorBlock** for the current browser. It requires HTTPS or localhost and sends the first four characters of the video's SHA-256 hash to SponsorBlock.
+
 ## Installation
 
 The apps connect to an existing OAbos server over HTTPS.
@@ -32,7 +42,7 @@ The apps connect to an existing OAbos server over HTTPS.
 
 Use **Watch on TV** in the phone app or the **TV** button on a website video to add it to your TV watch list.
 
-On TV, move between videos with the D-pad and press **OK** to play full screen. During playback, **OK** pauses or resumes, **Left/Right** seeks ten seconds, and **Up/Down** opens the playback controls. **Next** follows the list you opened. Press **Back** to hide the controls, then again to return to the selected video. Manage favorites and video downloads on your phone.
+On TV, move between videos with the D-pad and press **OK** to play full screen. During playback, **OK** pauses or resumes, **Left/Right** seeks ten seconds, and **Up/Down** opens the playback controls. **Next** follows the list you opened. Press **Back** to hide the controls, then again to return to the selected video. Quick repeated presses add up on the timeline and the player jumps once you stop pressing. Manage favorites and video downloads on your phone.
 
 ### Updates
 

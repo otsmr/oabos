@@ -207,13 +207,14 @@ function currentView() {
     const exploring = currentFilter === "explore";
     return {
         filter: currentFilter,
+        directory: exploring && exploreDirectory,
         profile: exploring ? exploreProfiles[exploreSelected]?.name ?? null : null,
         channel: exploring ? exploreChannel?.youtube_id ?? null : null,
     };
 }
 
 function sameView(a, b) {
-    return !!a && !!b && a.filter === b.filter && a.profile === b.profile && a.channel === b.channel;
+    return !!a && !!b && a.filter === b.filter && !!a.directory === !!b.directory && a.profile === b.profile && a.channel === b.channel;
 }
 
 // The view below is kept, so the explore back buttons can tell whether stepping back leads there
@@ -306,8 +307,17 @@ const feedMore = document.getElementById("feedMore");
 const channelCursors = new Map(subscriptions.map(channel => [channel.id, window.feedPage?.cursor ?? null]));
 const channelCounts = { ...(window.feedPage?.counts || {}) };
 const watchedVideos = new Set(window.serverWatched || []);
+const pendingWatched = new Set();
 let feedPageLoading = false;
 let feedPageRetryAt = 0;
+
+function syncWatchedButtons() {
+    document.querySelectorAll("[data-mark-watched]").forEach(button => {
+        const id = button.dataset.markWatched || activeVideoID;
+        button.hidden = !id || watchedVideos.has(id);
+        button.disabled = pendingWatched.has(id);
+    });
+}
 
 function hideWatchedVideos(ids) {
     for (const id of ids) {
@@ -316,6 +326,7 @@ function hideWatchedVideos(ids) {
         const channel = feedGrid && findCard(id, feedGrid)?.closest(".feed-item")?.dataset.channelId;
         if (channelCounts[channel] > 0) channelCounts[channel]--;
     }
+    syncWatchedButtons();
     applyFilter();
     if (currentFilter === "explore") updateExploreVideoCount();
 }
@@ -334,15 +345,25 @@ async function syncWatchedVideos() {
 
 document.addEventListener("visibilitychange", syncWatchedVideos);
 
-function markWatched(videoID) {
-    if (!videoID || watchedVideos.has(videoID)) return;
-    fetch('/api/public.php', {
-        method: 'POST',
-        body: new URLSearchParams({ type: 'mark_watched', ids: videoID }),
-        keepalive: true
-    }).then(response => response.json()).then(data => {
-        if (data.ok === true) hideWatchedVideos([videoID]);
-    }).catch(error => console.error("Error saving watched video", error));
+async function markWatched(videoID) {
+    if (!videoID || watchedVideos.has(videoID) || pendingWatched.has(videoID)) return;
+    pendingWatched.add(videoID);
+    syncWatchedButtons();
+    try {
+        const response = await fetch('/api/public.php', {
+            method: 'POST',
+            body: new URLSearchParams({ type: 'mark_watched', ids: videoID }),
+            keepalive: true
+        });
+        if (!response.ok || (await response.json()).ok !== true) throw new Error("Watched status was not saved");
+        hideWatchedVideos([videoID]);
+    } catch (error) {
+        console.error("Error saving watched video", error);
+        showFeedStatus("Video konnte nicht als gesehen markiert werden.", false, 4000);
+    } finally {
+        pendingWatched.delete(videoID);
+        syncWatchedButtons();
+    }
 }
 
 // Feed order is newest first, videos with the same date by id descending (sort_feed on the server)
@@ -446,6 +467,20 @@ function saveActiveProgress() {
     }
 }
 
+// Keep the player usable even if an extension blocks the optional script.
+const sponsorBlock = typeof SponsorBlock === "function" ? new SponsorBlock() : null;
+const sponsorBlockToggle = document.getElementById("sponsorBlockToggle");
+if (sponsorBlockToggle && sponsorBlock && window.crypto?.subtle) {
+    try { sponsorBlockToggle.checked = localStorage.getItem("sponsorBlock") !== "off"; } catch {}
+    sponsorBlockToggle.addEventListener("change", () => {
+        try { localStorage.setItem("sponsorBlock", sponsorBlockToggle.checked ? "on" : "off"); } catch {}
+        sponsorBlock.load(sponsorBlockToggle.checked ? activeVideoID : null);
+    });
+} else if (sponsorBlockToggle) {
+    sponsorBlockToggle.checked = false;
+    sponsorBlockToggle.disabled = true;
+}
+
 // Follows activeVideoID, so the same iframe keeps working when autoplay loads the next video into it
 function createPlayerMessageListener(iframe) {
     let lastSyncTime = Date.now();
@@ -514,6 +549,10 @@ function createPlayerMessageListener(iframe) {
                     activeDuration = data.info.duration;
                 }
 
+                if (sponsorBlock && activePlayerState === 1 && data.info.currentTime !== undefined) {
+                    const target = sponsorBlock.skipTarget(activeCurrentTime, activeDuration);
+                    if (target !== null) sendPlayerCommand(iframe, 'seekTo', [target, true]);
+                }
                 if (activeDuration > 0) {
                     saveWatchProgress(videoID, activeCurrentTime, activeDuration);
                     const pct = (activeCurrentTime / activeDuration) * 100;
@@ -564,6 +603,7 @@ function unmountPlayerIframe() {
 function mountPlayerIframe(container, autoplay) {
     unmountPlayerIframe();
     playerSwitching = false;
+    if (sponsorBlock) sponsorBlock.lastTarget = null;
 
     const ownerWindow = container.ownerDocument.defaultView;
     const iframe = container.ownerDocument.createElement("iframe");
@@ -613,6 +653,7 @@ function mountPlayerIframe(container, autoplay) {
 }
 
 function stopVideo() {
+    sponsorBlock?.load(null);
     saveActiveProgress();
     unmountPlayerIframe();
     document.querySelectorAll(".video-card.is-playing").forEach(card => card.classList.remove("is-playing"));
@@ -673,10 +714,18 @@ function closePlayer() {
 
 // Shows the channel's videos in the feed while the video keeps playing in the mini player
 function showActiveChannel() {
-    const channelID = activeElement?.closest(".feed-item")?.dataset.channelId;
-    if (!subscriptions.some(channel => channel.id === channelID)) return;
-    minimizePlayer();
-    filterFeed(`channel:${channelID}`);
+    const item = activeElement?.closest(".feed-item");
+    if (!item) return;
+    const channel = subscriptions.find(other => other.id === item.dataset.channelId || other.youtube_id === item.dataset.youtubeId);
+    if (channel) {
+        minimizePlayer();
+        filterFeed(`channel:${channel.id}`);
+    } else if (currentFilter === "explore" && exploreFeedGrid.contains(item)) {
+        minimizePlayer();
+        exploreSelected = null;
+        exploreDirectory = false;
+        openExploreChannel(item.dataset.youtubeId);
+    }
 }
 
 function setCinemaMode(enabled) {
@@ -831,7 +880,9 @@ function fillPlayerDetails(card) {
     $("#playerTitle").textContent = title;
     $("#playerMiniTitle").textContent = title;
     $("#playerChannel").textContent = card.querySelector(".channel-name").textContent.trim();
-    $("#playerChannelButton").disabled = !subscriptions.some(channel => channel.id === card.closest(".feed-item")?.dataset.channelId);
+    const item = card.closest(".feed-item");
+    $("#playerChannelButton").disabled = !exploreFeedGrid.contains(card) &&
+        !subscriptions.some(channel => channel.id === item?.dataset.channelId || channel.youtube_id === item?.dataset.youtubeId);
     $("#playerTime").textContent = card.querySelector(".time").textContent.trim();
     playerAvatar.style.cssText = avatar.style.cssText;
     playerAvatar.replaceChildren(...[...avatar.childNodes].map(node => node.cloneNode(true)));
@@ -866,6 +917,8 @@ function openVideo(videoID, { card = null, keepMode = false } = {}) {
     }
 
     activeVideoID = videoID;
+    sponsorBlock?.load(sponsorBlockToggle?.checked ? videoID : null);
+    syncWatchedButtons();
     activeElement = card;
     card.classList.add("is-playing");
 
@@ -1085,6 +1138,8 @@ function playNextFromWatchLater(endedVideoID) {
 }
 
 document.addEventListener("click", event => {
+    const watched = event.target.closest("[data-mark-watched]");
+    if (watched) markWatched(watched.dataset.markWatched || activeVideoID);
     const button = event.target.closest("[data-watch-later]");
     if (button) toggleWatchLater(button.dataset.watchLater);
     const starButton = event.target.closest("[data-star]");
@@ -1292,7 +1347,9 @@ function applyFilter() {
     starredGrid.hidden = list !== starredGrid;
     document.getElementById("watchLaterEmpty").hidden = list !== watchLaterGrid || visibleCount > 0;
     document.getElementById("starredEmpty").hidden = list !== starredGrid || visibleCount > 0;
-    document.getElementById("feedEmpty").hidden = !!list || channels !== null || visibleCount > 0 ||
+    const noChannels = document.getElementById("noChannels");
+    if (noChannels) noChannels.hidden = !!list || subscriptions.length > 0;
+    document.getElementById("feedEmpty").hidden = !subscriptions.length || !!list || channels !== null || visibleCount > 0 ||
         cursor !== null || !!feedGrid.querySelector(".feed-skeleton");
     document.getElementById("channelFeedEmpty").hidden = !!list || channels === null || visibleCount > 0 || feedLoading || cursor !== null;
     if (feedCount) feedCount.textContent = totalCount === 1 ? "1 Video" : `${totalCount.toLocaleString("de-DE")} Videos`;
@@ -1309,12 +1366,6 @@ function syncFilterButtons() {
 }
 
 function filterFeed(filter, record = true) {
-    if (reloadAfterExplore && filter !== "explore") {
-        // The rebuilt page opens the view of its history entry
-        if (record) pushViewState({ filter, profile: null, channel: null });
-        location.reload();
-        return;
-    }
     currentFilter = filter;
     applyFilter();
     syncFilterButtons();
@@ -1686,6 +1737,12 @@ document.addEventListener('click', event => {
 // Explore: other accounts' public subscriptions, loaded each time the view opens
 const exploreView = document.getElementById("exploreView");
 const feedViews = document.getElementById("feedViews");
+const exploreFeedGrid = document.getElementById("exploreFeedGrid");
+const exploreMore = document.getElementById("exploreMore");
+let exploreDirectory = false;
+let exploreCursor = null;
+let exploreTotal = 0;
+let exploreRequest = 0;
 let exploreProfiles = [];
 let exploreSelected = null; // index of the open profile
 let exploreChannel = null; // channel of that profile whose videos are shown
@@ -1694,8 +1751,6 @@ let exploreVideosLoading = false;
 // View of a history entry to open once the profiles are loaded
 let exploreRestore = null;
 const exploreVideos = document.getElementById("exploreVideos");
-// Without channels the page has no feed to add videos to, so it is built again when leaving the view
-let reloadAfterExplore = false;
 
 function countText(count, one, many) {
     return count === 1 ? `1 ${one}` : `${count} ${many}`;
@@ -1798,11 +1853,20 @@ function createExploreGroups(profile, subscribed) {
 
 function updateExploreVideoCount() {
     let videoCount = 0;
-    for (const item of exploreVideos.querySelectorAll(".feed-item")) {
+    const grid = exploreChannel ? exploreVideos : exploreFeedGrid;
+    let hidden = 0;
+    for (const item of grid.querySelectorAll(".feed-item")) {
         item.hidden = watchedVideos.has(item.querySelector(".video-card").dataset.videoId);
-        if (!item.hidden) videoCount++;
+        if (item.hidden) hidden++;
+        else videoCount++;
     }
-    if (exploreChannel) {
+    if (!exploreDirectory && !exploreChannel) {
+        $("#exploreFeedEmpty").hidden = exploreLoading || videoCount > 0 || !!exploreCursor;
+        if (currentFilter === "explore" && feedCount) {
+            const count = exploreCursor ? Math.max(videoCount, exploreTotal - hidden) : videoCount;
+            feedCount.textContent = exploreLoading ? "" : countText(count, "Video", "Videos");
+        }
+    } else if (exploreChannel) {
         $("#exploreChannelMeta").textContent = exploreVideosLoading ? "" : countText(videoCount, "Video", "Videos");
         $("#exploreVideosLoading").hidden = !exploreVideosLoading;
         $("#exploreVideosEmpty").hidden = exploreVideosLoading || videoCount > 0;
@@ -1816,11 +1880,14 @@ function renderExplore() {
     if (!exploreView) return;
     const subscribed = new Set(subscriptions.map(channel => channel.youtube_id));
     const profile = exploreProfiles[exploreSelected] || null;
-    const channel = profile ? exploreChannel : null;
+    const channel = exploreChannel;
 
+    $("#exploreFeedButton").setAttribute("aria-pressed", String(!exploreDirectory));
+    $("#exploreProfilesButton").setAttribute("aria-pressed", String(exploreDirectory));
+    $("#exploreFeed").hidden = exploreLoading || exploreDirectory || !!channel;
     $("#exploreLoading").hidden = !exploreLoading;
-    $("#exploreEmpty").hidden = exploreLoading || exploreProfiles.length > 0;
-    $("#exploreProfiles").hidden = exploreLoading || !!profile;
+    $("#exploreEmpty").hidden = !exploreDirectory || exploreLoading || exploreProfiles.length > 0;
+    $("#exploreProfiles").hidden = !exploreDirectory || exploreLoading || !!profile;
     $("#exploreProfile").hidden = exploreLoading || !profile || !!channel;
     $("#exploreChannel").hidden = exploreLoading || !channel;
     $("#exploreProfiles").replaceChildren(...exploreProfiles.map((other, index) => createProfileCard(other, index, subscribed)));
@@ -1842,7 +1909,7 @@ function renderExplore() {
         const subscribe = createSubscribeButton(channel, subscribed);
         subscribe.id = "exploreChannelSubscribe";
         $("#exploreChannelSubscribe").replaceWith(subscribe);
-        $("#exploreChannelBackLabel").textContent = profile.name;
+        $("#exploreChannelBackLabel").textContent = profile?.name ?? "Entdecken";
         $("#exploreChannelName").textContent = channel.name;
     }
 
@@ -1852,35 +1919,85 @@ function renderExplore() {
             : profile ? countText(profile.channels.length, "Kanal", "Kanäle")
             : countText(exploreProfiles.length, "Profil", "Profile");
     }
-    if (channel) updateExploreVideoCount();
+    if (channel || !exploreDirectory) updateExploreVideoCount();
 }
 
-async function loadExplore() {
-    if (!exploreView) return;
-    exploreSelected = null;
-    exploreChannel = null;
-    exploreLoading = true;
-    renderExplore();
-    try {
-        const data = await (await postApi("explore", {})).json();
-        exploreProfiles = data.profiles || [];
-    } catch (e) {
-        console.error("Error loading explore", e);
-        showFeedStatus("Profile konnten nicht geladen werden", false, 4000);
+async function loadExplore(more = false) {
+    if (!exploreView || (more && (!exploreCursor || exploreMore.hidden))) return;
+    const request = ++exploreRequest;
+    const fields = { feed: "1" };
+    if (more) {
+        fields.before_date = exploreCursor.date;
+        fields.before_id = exploreCursor.id;
+    } else {
+        exploreDirectory = !!exploreRestore?.directory;
+        exploreSelected = null;
+        exploreChannel = null;
+        exploreLoading = true;
+        exploreCursor = null;
+        delete exploreMore.dataset.retry;
+        exploreProfiles = [];
+        exploreFeedGrid.replaceChildren();
+        renderExplore();
     }
+    exploreMore.hidden = true;
+    try {
+        const response = await postApi("explore", fields);
+        const data = await response.json();
+        if (request !== exploreRequest) return;
+        if (!response.ok || data.error || typeof data.html !== "string") throw new Error(data.error);
+        if (!more) exploreProfiles = data.profiles || [];
+        exploreCursor = data.cursor;
+        if (!more) exploreTotal = data.total;
+        exploreFeedGrid.insertAdjacentHTML("beforeend", data.html);
+        renderWatchProgress();
+        syncWatchedButtons();
+        syncWatchLater();
+        syncStarred();
+        observeDurations();
+    } catch (e) {
+        if (request !== exploreRequest) return;
+        console.error("Error loading explore", e);
+        showFeedStatus("Entdecken konnte nicht geladen werden", false, 4000);
+        // Keep a manual retry available without automatically retrying a failed request.
+        if (more) exploreMore.dataset.retry = "true";
+    }
+    exploreMore.hidden = !exploreCursor;
     exploreLoading = false;
     renderExplore();
-    if (currentFilter === "explore") showExploreView();
+    if (currentFilter === "explore" && !more) showExploreView();
 }
+
+if (exploreMore) {
+    exploreMore.querySelector("button").addEventListener("click", () => {
+        delete exploreMore.dataset.retry;
+        loadExplore(true);
+    });
+    if ("IntersectionObserver" in window) {
+        new IntersectionObserver(entries => {
+            if (!exploreMore.dataset.retry && entries.some(entry => entry.isIntersecting)) loadExplore(true);
+        }, { rootMargin: "0px 0px 100% 0px" }).observe(exploreMore);
+    }
+}
+
+function switchExploreMode(directory) {
+    exploreRestore = null;
+    exploreDirectory = directory;
+    openExploreProfile(null);
+}
+
+$("#exploreFeedButton")?.addEventListener("click", () => switchExploreMode(false));
+$("#exploreProfilesButton")?.addEventListener("click", () => switchExploreMode(true));
 
 // Opens the profile and channel of a history entry; profiles are found by name, the list can change
 function showExploreView() {
     const view = exploreRestore;
     exploreRestore = null;
     if (!view) return;
+    exploreDirectory = !!view.directory || !!view.profile;
     const index = exploreProfiles.findIndex(profile => profile.name === view.profile);
     openExploreProfile(index === -1 ? null : index, false);
-    if (index !== -1 && view.channel) openExploreChannel(view.channel, false);
+    if (view.channel && (index !== -1 || !exploreDirectory)) openExploreChannel(view.channel, false);
 }
 
 function openExploreProfile(index, record = true) {
@@ -1893,7 +2010,9 @@ function openExploreProfile(index, record = true) {
 
 // Shows the channel's recent videos as cards, so they play like the ones in the feed
 async function openExploreChannel(youtubeID, record = true) {
-    const channel = exploreProfiles[exploreSelected]?.channels.find(other => other.youtube_id === youtubeID);
+    const profiles = exploreDirectory ? [exploreProfiles[exploreSelected]] : exploreProfiles;
+    const channel = profiles.find(profile => profile?.channels.some(other => other.youtube_id === youtubeID))
+        ?.channels.find(other => other.youtube_id === youtubeID);
     if (!channel) return;
     exploreChannel = channel;
     exploreVideosLoading = true;
@@ -1925,7 +2044,7 @@ async function openExploreChannel(youtubeID, record = true) {
 // The back buttons step back in the history when the entry below is where they lead,
 // otherwise back would return to the view they just left
 function exploreBackTo(index) {
-    const target = { filter: "explore", profile: exploreProfiles[index]?.name ?? null, channel: null };
+    const target = { filter: "explore", directory: exploreDirectory, profile: exploreProfiles[index]?.name ?? null, channel: null };
     if (sameView(history.state?.oabosParent, target)) history.back();
     else openExploreProfile(index);
 }
@@ -1939,10 +2058,11 @@ async function subscribeFromExplore(button) {
         const data = await (await postApi("add", { url: button.dataset.subscribe })).json();
         if (data.error || !data.subscription) throw new Error(data.error);
         subscriptions.push(data.subscription);
+        exploreRestore = currentView();
+        loadExplore();
         renderNav();
         showFeedStatus(`„${data.subscription.name}“ abonniert`, false, 2500);
-        if (feedGrid) loadChannelFeeds([data.subscription.id]);
-        else reloadAfterExplore = true;
+        loadChannelFeeds([data.subscription.id]);
     } catch (e) {
         console.error("Error subscribing", e);
         showFeedStatus(e.message || "Kanal konnte nicht abonniert werden", false, 4000);
@@ -2672,6 +2792,7 @@ if (playerEl) {
     if (pipButton) pipButton.hidden = !("documentPictureInPicture" in window);
 }
 renderNav();
+syncWatchedButtons();
 syncWatchLater();
 syncStarred();
 observeDurations();

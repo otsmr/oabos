@@ -63,8 +63,15 @@ internal object YouTubePlaybackPolicy {
                 } catch (_) {}
             };
             document.addEventListener('DOMContentLoaded', enforce, {once: true});
-            const timer = setInterval(enforce, 500);
-            window.addEventListener('pagehide', () => clearInterval(timer), {once: true});
+            // Check promptly on startup and playback changes, then back off during steady playback.
+            document.addEventListener('playing', enforce, true);
+            let checks = 0, timer;
+            const check = () => {
+                enforce();
+                timer = setTimeout(check, ++checks < 8 ? 500 : 5000);
+            };
+            timer = setTimeout(check, 500);
+            window.addEventListener('pagehide', () => clearTimeout(timer), {once: true});
         })();
     """.trimIndent()
 }

@@ -674,7 +674,14 @@ html:not(.is-dragging-channel) .nav-group.is-empty[data-drop-group=""] {
     position: relative;
 }
 
-/* Autoplay and favorite toggles on the thumbnail (siblings of the card button, buttons cannot nest) */
+/* Keep the watched action clear of the duration and the right-hand controls. */
+.card-action-btn[data-mark-watched] {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 2;
+}
+
 .card-actions {
     position: absolute;
     top: 8px;
@@ -697,7 +704,7 @@ html:not(.is-dragging-channel) .nav-group.is-empty[data-drop-group=""] {
     opacity: 0;
 }
 
-.card-action-btn svg:last-child,
+.card-action-btn[aria-pressed] svg:last-child,
 .card-action-btn[aria-pressed="true"] svg:first-child {
     display: none;
 }
@@ -1117,6 +1124,24 @@ html:not(.is-dragging-channel) .nav-group.is-empty[data-drop-group=""] {
 }
 
 /* Explore: other accounts' public subscriptions */
+.explore-modes {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 20px;
+}
+
+.explore-modes .button {
+    min-height: 36px;
+    padding: 6px 16px;
+    border-radius: var(--radius-full);
+    font-size: 14px;
+}
+
+.explore-modes [aria-pressed="true"] {
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+}
+
 .explore-grid {
     list-style: none;
     display: grid;

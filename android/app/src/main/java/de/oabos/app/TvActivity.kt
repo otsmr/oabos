@@ -131,7 +131,12 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         pollingJob = viewModelScope.launch {
             while (visible && account != null) {
                 delay(10_000)
-                try { app.refreshTvQueue(); app.updateLocal(); issue = "" }
+                try {
+                    app.refreshTvQueue()
+                    // Playback already updates history. Avoid reloading the entire library over it.
+                    if (app.playing == null) app.updateLocal()
+                    issue = ""
+                }
                 catch (error: CancellationException) { throw error }
                 catch (error: Exception) { handle(error) }
             }
@@ -171,7 +176,7 @@ private fun QrImage(url: String, size: Dp) {
 }
 
 private enum class TvTab(val label: String) {
-    WATCH_LIST("TV watch list"), FEED("Feed"), EXPLORE("Explore"),
+    FEED("Feed"), WATCH_LIST("TV watch list"), EXPLORE("Explore"),
     FAVORITES("Favorites"), AUTOPLAY("Autoplay"), HISTORY("History"),
 }
 
@@ -229,14 +234,16 @@ private fun TvStatus(model: TvViewModel) {
 @Composable
 private fun TvBrowser(model: TvViewModel, account: Account) {
     val app = model.app
-    var tab by rememberSaveable { mutableStateOf(TvTab.WATCH_LIST) }
+    var tab by rememberSaveable { mutableStateOf(TvTab.FEED) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var showProfiles by rememberSaveable { mutableStateOf(false) }
     var profileIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var discoveryChannel by remember { mutableStateOf<Channel?>(null) }
     var filter by rememberSaveable { mutableStateOf("") }
     val grid = key(tab, filter, discoveryChannel?.youtubeId) { rememberTvGridState() }
     val activeTab = remember { FocusRequester() }
     val playing = app.playing
+    if (tab == TvTab.EXPLORE) RefreshExploreOnEntry(app)
     if (playing != null) {
         LaunchedEffect(playing.storageId) { grid.selectedId.value = playing.storageId }
         key(playing.storageId) { TvPlayerScreen(app, playing) }
@@ -247,10 +254,11 @@ private fun TvBrowser(model: TvViewModel, account: Account) {
         when {
             discoveryChannel != null -> discoveryChannel = null
             profileIndex != null -> profileIndex = null
-            else -> tab = TvTab.WATCH_LIST
+            showProfiles -> showProfiles = false
+            else -> tab = TvTab.FEED
         }
     }
-    BackHandler(tab != TvTab.WATCH_LIST, ::goBack)
+    BackHandler(tab != TvTab.FEED, ::goBack)
     val feed = model.feed
     val canEdit = !model.busy && !app.expired
     Column(Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 20.dp),
@@ -265,10 +273,12 @@ private fun TvBrowser(model: TvViewModel, account: Account) {
                     tab = section
                     profileIndex = null
                     discoveryChannel = null
-                    if (section == TvTab.EXPLORE && app.profiles == null && canEdit) app.explore()
+                    showProfiles = false
                 }
             }
-            TvButton("Refresh", !model.busy) { model.refresh() }
+            TvButton("Refresh", !model.busy) {
+                if (tab == TvTab.EXPLORE) app.explore() else model.refresh()
+            }
             TvButton("Settings") { settings = true }
         }
         TvStatus(model)
@@ -285,8 +295,12 @@ private fun TvBrowser(model: TvViewModel, account: Account) {
         }
         if (tab == TvTab.EXPLORE) {
             Explore(app, profileIndex?.let { app.profiles?.optJSONObject(it) }, discoveryChannel,
-                canEdit, { profileIndex = it }, { discoveryChannel = it; app.explore(it) }, ::goBack) { videos ->
-                TvVideoGrid(videos, app, grid, onVideo = { app.playFrom(it, videos) })
+                canEdit, { profileIndex = it }, { discoveryChannel = it; app.explore(it) }, ::goBack,
+                showProfiles, { showProfiles = it }, television = true) { videos, combined ->
+                TvVideoGrid(videos, app, grid, onVideo = { app.playFrom(it, videos) },
+                    footer = if (combined && app.exploreCursor != null) {
+                        { TvButton("Load more", canEdit, onClick = app::moreExplore) }
+                    } else null)
             }
         } else {
             val videos = when (tab) {
@@ -359,7 +373,7 @@ private fun TvSettings(model: TvViewModel, account: Account, close: () -> Unit) 
 }
 
 @Composable
-private fun TvButton(
+internal fun TvButton(
     label: String, enabled: Boolean = true, modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
