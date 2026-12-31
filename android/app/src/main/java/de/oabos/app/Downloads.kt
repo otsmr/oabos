@@ -219,11 +219,11 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) : Coroutine
                             thumbnail = preview?.name.orEmpty(), transfer = null)
                     }
                     if (saved) {
-                        if (!video.localOnly) {
+                        if (video.synced) {
                             val details = runInterruptible { cacheVideoDetails(account, video) }
                             if (details?.views != null) update(account, item) { it.copy(video = it.video.copy(views = details.views)) }
                         }
-                        if (SponsorBlock.enabled(applicationContext)) {
+                        if (video.talk == null && SponsorBlock.enabled(applicationContext)) {
                             val cached = runInterruptible { SponsorBlock.cacheDownload(store, account, item.video.id) }
                             if (!cached) SponsorBlockDownloadSync.request(applicationContext, account)
                         }
@@ -265,7 +265,12 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) : Coroutine
             .map { it.address }.filterNot { it.isLinkLocalAddress || it.isLoopbackAddress }
         val sourceAddress = (addresses.firstOrNull { it is Inet4Address } ?: addresses.firstOrNull())?.hostAddress
             ?: throw WifiUnavailable()
-        val request = YoutubeDLRequest("https://www.youtube.com/watch?v=${item.video.id}")
+        val recording = item.video.talk?.let { talk ->
+            val event = CccClient.event(item.video.id, client(wifi))
+            store.saveVideoDetails(account, item.video.storageId, event.details)
+            event.recordings.pick(item.quality, talk.language) ?: error("ERROR: media.ccc.de has no recording of this talk.")
+        }
+        val request = YoutubeDLRequest(recording?.url ?: "https://www.youtube.com/watch?v=${item.video.id}")
             .addOption("--no-playlist")
             .addOption("--continue")
             .addOption("--source-address", sourceAddress)
@@ -284,9 +289,9 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) : Coroutine
             request.addCommands(listOf("--print-to-file", downloadMetadataTemplate, metadata.absolutePath))
                 .addOption("--no-simulate")
         }
-        if (item.quality == Quality.AUDIO) {
+        if (item.quality == Quality.AUDIO && recording?.audio != true) {
             request.addOption("-x").addOption("--audio-format", "m4a")
-        } else {
+        } else if (recording == null) {
             val height = item.quality.height
             request.addOption("-f", "bv[height<=$height][vcodec^=avc1]+ba[ext=m4a]/b[height<=$height][ext=mp4]/b[height<=$height]")
                 .addOption("--merge-output-format", "mp4")
@@ -339,13 +344,14 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) : Coroutine
         }
     }
 
+    private fun client(wifi: Network) = http.newBuilder().socketFactory(wifi.socketFactory).dns(object : Dns {
+        override fun lookup(hostname: String) = wifi.getAllByName(hostname).toList()
+    }).build()
+
     private fun fetchThumbnail(video: Video, dir: File, wifi: Network): File? = runCatching {
-        val url = "https://i.ytimg.com/vi/${video.id}/hqdefault.jpg"
+        val url = if (video.talk != null) video.thumbnail else "https://i.ytimg.com/vi/${video.id}/hqdefault.jpg"
         val file = File(dir, "thumbnail.jpg")
-        val client = images.newBuilder().socketFactory(wifi.socketFactory).dns(object : Dns {
-            override fun lookup(hostname: String) = wifi.getAllByName(hostname).toList()
-        }).build()
-        client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+        client(wifi).newCall(Request.Builder().url(url).build()).execute().use { response ->
             if (!response.isSuccessful) return null
             val body = response.body ?: return null
             if (body.contentLength() !in 1..2_000_000) return null
@@ -355,8 +361,8 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) : Coroutine
     }.getOrNull().also { if (it == null) File(dir, "thumbnail.jpg").delete() }
 
     companion object {
-        private val mediaExtensions = setOf("mp4", "m4a", "webm", "mkv")
-        private val images = OkHttpClient()
+        private val mediaExtensions = setOf("mp4", "m4a", "webm", "mkv", "mp3", "opus", "ogg", "oga", "ogv")
+        private val http = OkHttpClient()
         private var extractorReady = false
 
         @Synchronized

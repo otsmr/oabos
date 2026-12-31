@@ -228,6 +228,7 @@ private fun DownloadCard(
                 Text(video.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium)
                 VideoByline(video)
+                TalkTags(video)
             }
             ActionButton(onClick = remove) { Text(if (item.state.active) "Cancel" else "Remove") }
         }

@@ -16,6 +16,12 @@ YouTube subscriptions as a plain feed, with a self-hosted web server and an Andr
 
 **Explore** (**Entdecken** on the website) opens a newest-first feed of unwatched videos from other people’s public subscriptions. Channels you already follow are excluded. Choose **Profiles** (**Profile**) at the top to browse public subscriptions and groups by person.
 
+## CCC
+
+**CCC** on phone, TV and website lists every Chaos Communication Congress on [media.ccc.de](https://media.ccc.de); **All events** (**Alle Veranstaltungen**) adds the other conferences published there. Talks show their speakers, views, length and tags, and play in the original language with the description in the player. On TV, open the description from the playback controls.
+
+On the phone, downloaded talks appear under **Downloads** with the YouTube videos. Favorites, autoplay and the TV watch list only take YouTube videos, and the position in a talk stays on the device.
+
 ## Web playback
 
 Use the eye icon on a thumbnail or in the player to mark a video as watched. It leaves the feed and Explore, while favorites and autoplay entries stay in their lists. Watched status syncs with Android.

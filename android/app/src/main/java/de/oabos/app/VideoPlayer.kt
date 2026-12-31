@@ -65,6 +65,7 @@ internal fun VideoPlayer(
     onSeekControl: (((Double) -> Unit)?) -> Unit = {},
     remoteMode: Boolean = false,
     onProgress: (seconds: Double, duration: Double) -> Unit = { _, _ -> },
+    stream: String? = null,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -76,38 +77,42 @@ internal fun VideoPlayer(
     val registerSeek by rememberUpdatedState(onSeekControl)
     val stopPlayback by rememberUpdatedState(stopWhenDisposed)
     val activeSponsorSegments by rememberUpdatedState(sponsorSegments)
-    val start = remember(video.id, file) { resume }
-    var localPlayer by remember(video.id, file) { mutableStateOf<MediaController?>(null) }
-    var web by remember(video.id, file) { mutableStateOf<WebView?>(null) }
-    var sample by remember(video.id, file) { mutableStateOf<PlaybackSample?>(null) }
-    var error by remember(video.id, file) { mutableStateOf("") }
-    var started by remember(video.id, file) { mutableStateOf(false) }
-    var saved by remember(video.id, file) { mutableStateOf<Double?>(null) }
-    var ticks by remember(video.id, file) { mutableStateOf(0) }
-    var finished by remember(video.id, file) { mutableStateOf(false) }
-    val remoteSeek = remember(video.id, file) { RemoteSeek() }
-    var ready by remember(video.id, file) { mutableStateOf(false) }
-    var lastSponsorTarget by remember(video.id, file) { mutableStateOf<Double?>(null) }
+    val playbackError = if (file == null) "This video could not be played." else "This download could not be played."
+    val start = remember(video.id, file, stream) { resume }
+    var localPlayer by remember(video.id, file, stream) { mutableStateOf<MediaController?>(null) }
+    var web by remember(video.id, file, stream) { mutableStateOf<WebView?>(null) }
+    var sample by remember(video.id, file, stream) { mutableStateOf<PlaybackSample?>(null) }
+    var error by remember(video.id, file, stream) { mutableStateOf("") }
+    var started by remember(video.id, file, stream) { mutableStateOf(false) }
+    var saved by remember(video.id, file, stream) { mutableStateOf<Double?>(null) }
+    var ticks by remember(video.id, file, stream) { mutableStateOf(0) }
+    var finished by remember(video.id, file, stream) { mutableStateOf(false) }
+    val remoteSeek = remember(video.id, file, stream) { RemoteSeek() }
+    var ready by remember(video.id, file, stream) { mutableStateOf(false) }
+    var lastSponsorTarget by remember(video.id, file, stream) { mutableStateOf<Double?>(null) }
 
-    DisposableEffect(video.id, file) {
-        if (file == null) return@DisposableEffect onDispose {}
+    DisposableEffect(video.id, file, stream) {
+        val source = file?.let(Uri::fromFile) ?: stream?.let(Uri::parse) ?: return@DisposableEffect onDispose {}
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val connection = MediaController.Builder(context, token).buildAsync()
-        val mediaId = "${video.id}:${file.parentFile?.name}:${file.name}"
+        val mediaId = if (file == null) "${video.id}:$source" else "${video.id}:${file.parentFile?.name}:${file.name}"
         var attached = true
         connection.addListener({
             if (attached) runCatching {
                 val controller = connection.get()
                 if (controller.currentMediaItem?.mediaId != mediaId) {
-                    val media = MediaItem.Builder().setMediaId(mediaId).setUri(Uri.fromFile(file))
+                    val media = MediaItem.Builder().setMediaId(mediaId).setUri(source)
                         .setMediaMetadata(MediaMetadata.Builder().setTitle(video.title).setArtist(video.channel).build())
                         .build()
+                    // Recordings with interpretations have several audio tracks; without this the device language wins.
+                    controller.trackSelectionParameters = controller.trackSelectionParameters.buildUpon()
+                        .setPreferredAudioLanguage(video.talk?.language?.takeIf(String::isNotBlank)).build()
                     controller.setMediaItem(media, (start * 1000).toLong())
                     controller.prepare()
                     controller.play()
                 }
                 localPlayer = controller
-            }.onFailure { error = "This download could not be played." }
+            }.onFailure { error = playbackError }
         }, ContextCompat.getMainExecutor(context))
         onDispose {
             attached = false
@@ -206,7 +211,7 @@ internal fun VideoPlayer(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    DisposableEffect(video.id, file) {
+    DisposableEffect(video.id, file, stream) {
         onDispose {
             if (!finished) persist(true)
         }
@@ -216,7 +221,7 @@ internal fun VideoPlayer(
         while (true) {
             val player = localPlayer
             if (player != null) {
-                if (player.playerError != null) error = "This download could not be played."
+                if (player.playerError != null) error = playbackError
                 if (player.duration != C.TIME_UNSET && player.duration > 0) {
                     update(PlaybackSample(player.currentPosition / 1000.0, player.duration / 1000.0,
                         player.isPlaying, player.playbackState == Player.STATE_ENDED)) { player.seekTo((it * 1000).toLong()) }
@@ -262,7 +267,7 @@ internal fun VideoPlayer(
                 onRelease = { it.player = null },
                 modifier = Modifier.fillMaxSize(),
             )
-        } else if (file != null) {
+        } else if (file != null || stream != null) {
             if (error.isBlank()) CircularProgressIndicator()
         } else {
             AndroidView(

@@ -130,7 +130,7 @@ if (!$show_auth) {
     <link rel="icon" type="image/svg+xml" href="img/logo.svg">
     <link rel="alternate icon" type="image/png" href="img/logo.png">
     <link rel="stylesheet" href="own.css?v=2.11.0">
-    <link rel="stylesheet" href="style.css?v=2.14.0">
+    <link rel="stylesheet" href="style.css?v=2.15.0">
     <script>
         // Applied before the first paint, so a resized sidebar does not jump
         try {
@@ -292,6 +292,12 @@ if (!$show_auth) {
                     <button type="button" class="sub-filter clickable" data-filter="explore" aria-pressed="false">
                         <span class="sub-icon"><?php echo icon("explore"); ?></span>
                         <span class="sub-name">Entdecken</span>
+                    </button>
+                </li>
+                <li class="sub-item">
+                    <button type="button" class="sub-filter clickable" data-filter="ccc" aria-pressed="false">
+                        <span class="sub-icon"><?php echo icon("talk"); ?></span>
+                        <span class="sub-name">CCC</span>
                     </button>
                 </li>
             </ul>
@@ -505,6 +511,28 @@ if (!$show_auth) {
                         <button type="button" class="button button-secondary clickable" data-action="open-settings"><?php echo icon("settings"); ?>Einstellungen</button>
                     </div>
                 </section>
+
+                <!-- CCC: conferences and talks from media.ccc.de, rendered by ccc.js -->
+                <section id="cccView" hidden>
+                    <div id="cccHome">
+                        <div class="explore-modes" role="group" aria-label="Ansicht">
+                            <button type="button" class="button button-secondary clickable" id="cccCongressButton" aria-pressed="true">Congress</button>
+                            <button type="button" class="button button-secondary clickable" id="cccAllButton" aria-pressed="false">Alle Veranstaltungen</button>
+                        </div>
+                        <ul class="explore-grid ccc-grid" id="cccConferences"></ul>
+                    </div>
+                    <div id="cccConference" hidden>
+                        <button type="button" class="explore-back clickable" id="cccBack"><?php echo icon("arrow_back", 18); ?>Alle Konferenzen</button>
+                        <ul class="feed-grid" id="cccTalks"></ul>
+                    </div>
+                    <div class="explore-loading" id="cccLoading" hidden>
+                        <div class="spinner"></div>
+                    </div>
+                    <div class="empty-state" id="cccError" role="alert" hidden>
+                        <p id="cccErrorText"></p>
+                        <button type="button" class="button button-secondary clickable" id="cccRetry">Erneut versuchen</button>
+                    </div>
+                </section>
             </div>
         </main>
 
@@ -568,6 +596,7 @@ if (!$show_auth) {
 
                 <section class="player-description" id="playerDescription" hidden>
                     <p class="player-description-meta" id="playerDescriptionMeta"></p>
+                    <p class="talk-tags" id="playerTags" hidden></p>
                     <div class="player-description-text" id="playerDescriptionText"></div>
                     <button type="button" class="player-description-toggle clickable" id="playerDescriptionToggle" aria-expanded="false" aria-controls="playerDescriptionText">Mehr anzeigen</button>
                 </section>
@@ -796,11 +825,14 @@ if (!$show_auth) {
                 "edit" => icon("edit", 16),
                 "folder" => icon("folder", 16),
                 "passkey" => icon("passkey", 18),
+                "play" => icon("play", 32),
+                "play_small" => icon("play", 14),
             ]); ?>;
         </script>
     <?php endif; ?>
     <script src="sponsorblock.js?v=2.13.0" defer></script>
-    <script src="main.js?v=2.14.0" defer></script>
+    <script src="ccc.js?v=1.0.0" defer></script>
+    <script src="main.js?v=2.15.0" defer></script>
     <script src="own-apps.js?v=1.0.0" defer></script>
 
 </body>

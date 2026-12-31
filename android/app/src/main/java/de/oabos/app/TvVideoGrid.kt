@@ -94,6 +94,7 @@ private fun TvVideoCard(
                     overflow = TextOverflow.Ellipsis)
                 VideoByline(video, style = MaterialTheme.typography.bodyMedium,
                     color = if (focused) colors.onPrimaryContainer else colors.onSurfaceVariant)
+                TalkTags(video)
             }
         }
     }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -176,7 +177,7 @@ private fun QrImage(url: String, size: Dp) {
 }
 
 private enum class TvTab(val label: String) {
-    FEED("Feed"), WATCH_LIST("TV watch list"), EXPLORE("Explore"),
+    FEED("Feed"), WATCH_LIST("TV watch list"), EXPLORE("Explore"), CCC("CCC"),
     FAVORITES("Favorites"), AUTOPLAY("Autoplay"), HISTORY("History"),
 }
 
@@ -225,10 +226,10 @@ private fun TvPairing(model: TvViewModel) {
 }
 
 @Composable
-private fun TvStatus(model: TvViewModel) {
-    val issue = model.issue.ifBlank { model.app.issue }
+private fun TvStatus(model: TvViewModel, ccc: CccLibrary? = null) {
+    val issue = ccc?.issue.orEmpty().ifBlank { model.issue }.ifBlank { model.app.issue }
     if (issue.isNotBlank()) Text(issue, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (model.busy || ccc?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
 }
 
 @Composable
@@ -240,7 +241,10 @@ private fun TvBrowser(model: TvViewModel, account: Account) {
     var profileIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var discoveryChannel by remember { mutableStateOf<Channel?>(null) }
     var filter by rememberSaveable { mutableStateOf("") }
-    val grid = key(tab, filter, discoveryChannel?.youtubeId) { rememberTvGridState() }
+    val conference = app.ccc.conference
+    var lastConference by rememberSaveable { mutableStateOf<String?>(null) }
+    val conferenceScroll = key(app.ccc.allEvents) { rememberLazyGridState() }
+    val grid = key(tab, filter, discoveryChannel?.youtubeId, conference?.acronym) { rememberTvGridState() }
     val activeTab = remember { FocusRequester() }
     val playing = app.playing
     if (tab == TvTab.EXPLORE) RefreshExploreOnEntry(app)
@@ -255,6 +259,7 @@ private fun TvBrowser(model: TvViewModel, account: Account) {
             discoveryChannel != null -> discoveryChannel = null
             profileIndex != null -> profileIndex = null
             showProfiles -> showProfiles = false
+            tab == TvTab.CCC && conference != null -> app.ccc.close()
             else -> tab = TvTab.FEED
         }
     }
@@ -277,11 +282,15 @@ private fun TvBrowser(model: TvViewModel, account: Account) {
                 }
             }
             TvButton("Refresh", !model.busy) {
-                if (tab == TvTab.EXPLORE) app.explore() else model.refresh()
+                when (tab) {
+                    TvTab.EXPLORE -> app.explore()
+                    TvTab.CCC -> app.ccc.refresh()
+                    else -> model.refresh()
+                }
             }
             TvButton("Settings") { settings = true }
         }
-        TvStatus(model)
+        TvStatus(model, app.ccc.takeIf { tab == TvTab.CCC })
         if (tab == TvTab.FEED && (!feed?.channels.isNullOrEmpty() || !feed?.groups.isNullOrEmpty())) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { TvButton("All channels", selected = filter.isEmpty()) { filter = "" } }
@@ -293,7 +302,10 @@ private fun TvBrowser(model: TvViewModel, account: Account) {
                 }
             }
         }
-        if (tab == TvTab.EXPLORE) {
+        if (tab == TvTab.CCC) {
+            TvCcc(app, grid, conferenceScroll, lastConference,
+                { lastConference = it.acronym; app.ccc.open(it) }, app.ccc::close)
+        } else if (tab == TvTab.EXPLORE) {
             Explore(app, profileIndex?.let { app.profiles?.optJSONObject(it) }, discoveryChannel,
                 canEdit, { profileIndex = it }, { discoveryChannel = it; app.explore(it) }, ::goBack,
                 showProfiles, { showProfiles = it }, television = true) { videos, combined ->

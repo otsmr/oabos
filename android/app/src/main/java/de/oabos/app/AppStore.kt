@@ -198,6 +198,19 @@ class AppStore private constructor(context: Context) :
     fun saveChannel(account: String, channelId: String, videos: List<Video>) =
         put("cache", "name", account, "explore:$channelId", videos.videoJson().toString())
 
+    // The same for every account
+    internal fun readConferences(): List<Conference> =
+        get("cache", "name", "ccc", "conferences")?.let { JSONArray(it).objects().map(Conference::read) }.orEmpty()
+
+    internal fun saveConferences(conferences: List<Conference>) =
+        put("cache", "name", "ccc", "conferences", JSONArray(conferences.map(Conference::json)).toString())
+
+    internal fun readTalks(acronym: String): List<Video> =
+        get("cache", "name", "ccc", "talks:$acronym")?.let { JSONArray(it).objects().map(Video::read) }.orEmpty()
+
+    internal fun saveTalks(acronym: String, talks: List<Video>) =
+        put("cache", "name", "ccc", "talks:$acronym", talks.videoJson().toString())
+
     internal fun videoDetails(account: String, id: String): VideoDetails? =
         get("cache", "name", account, "video:$id")?.let { VideoDetails.read(JSONObject(it)) }
 
@@ -285,7 +298,7 @@ class AppStore private constructor(context: Context) :
         val entry = watch(account, video.storageId)
         val position = Position(seconds.coerceIn(0.0, duration), duration, System.currentTimeMillis() / 1000)
         val next = entry.copy(video = video, local = position,
-            baseline = if (entry.pending) entry.baseline else entry.remote, pending = !video.localOnly, revision = entry.revision + 1)
+            baseline = if (entry.pending) entry.baseline else entry.remote, pending = video.synced, revision = entry.revision + 1)
         putWatch(account, video.storageId, next)
         return next
     }

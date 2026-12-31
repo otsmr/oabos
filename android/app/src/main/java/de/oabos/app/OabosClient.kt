@@ -27,22 +27,33 @@ data class Video(
     val youtubeId: String = "",
     val views: Long? = null,
     val localOnly: Boolean = false,
+    val talk: Talk? = null,
 ) {
-    internal val storageId: String get() = if (localOnly) "local:$id" else id
+    internal val storageId: String get() = when {
+        localOnly -> "local:$id"
+        talk != null -> "ccc:$id"
+        else -> id
+    }
+
+    // Lists and progress of these are kept on the server, which only knows YouTube videos.
+    internal val synced: Boolean get() = !localOnly && talk == null
 
     fun json() = JSONObject()
         .put("id", id).put("title", title).put("channel", channel).put("channel_id", channelId)
         .put("thumbnail", thumbnail).put("date", date).put("duration_label", duration)
         .put("duration", durationSeconds.takeIf { it > 0 } ?: JSONObject.NULL)
         .put("youtube_id", youtubeId).put("views", views ?: JSONObject.NULL)
-        .apply { if (localOnly) put("local_only", true) }
+        .apply {
+            if (localOnly) put("local_only", true)
+            if (talk != null) put("talk", talk.json())
+        }
 
     companion object {
         fun read(value: JSONObject) = Video(
             value.getString("id"), value.optString("title"), value.optString("channel"),
             value.optString("channel_id"), value.optString("thumbnail"), value.optLong("date"),
             value.optString("duration_label"), value.optLong("duration"), value.optString("youtube_id"),
-            value.viewCount(), value.optBoolean("local_only"),
+            value.viewCount(), value.optBoolean("local_only"), value.optJSONObject("talk")?.let(Talk::read),
         )
     }
 }

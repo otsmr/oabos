@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.decode.SvgDecoder
 import coil.disk.DiskCache
 
 // Some TV boxes expose only the standard Android launcher and report a normal UI mode.
@@ -21,6 +22,7 @@ class OabosApplication : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .components { add(SvgDecoder.Factory()) }
         .respectCacheHeaders(false)
         .diskCache {
             DiskCache.Builder().directory(cacheDir.resolve("image_cache"))

@@ -1217,6 +1217,71 @@ html:not(.is-dragging-channel) .nav-group.is-empty[data-drop-group=""] {
     box-shadow: 0 0 0 2px var(--bg-surface);
 }
 
+.ccc-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
+}
+
+.ccc-conference {
+    --press-scale: 0.98;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    padding: 14px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    background: var(--bg-elevated);
+    text-align: left;
+}
+
+.ccc-conference:hover {
+    background: var(--bg-surface);
+    border-color: var(--border-color-hover);
+}
+
+.ccc-logo {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    aspect-ratio: 16 / 9;
+    color: var(--text-muted);
+    font-size: 20px;
+    font-weight: 700;
+}
+
+/* Some logos are black, others white; both are readable on this grey */
+.ccc-logo img {
+    position: absolute;
+    inset: 0;
+    padding: 8px;
+    border-radius: var(--radius-sm);
+    background: #85888c;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.talk-tags {
+    overflow: hidden;
+    color: var(--color-primary);
+    font-size: 12px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+}
+
+.video-meta .talk-tags {
+    display: block;
+    margin-top: 4px;
+    white-space: nowrap;
+}
+
+/* The server lists only hold YouTube videos */
+.player[data-talk="true"] [data-player-action="watch-later"],
+.player[data-talk="true"] [data-player-action="star"] {
+    display: none;
+}
+
 .explore-back {
     display: inline-flex;
     align-items: center;
@@ -1666,7 +1731,8 @@ html:not(.is-dragging-channel) .nav-group.is-empty[data-drop-group=""] {
     background: #000;
 }
 
-.player-video iframe {
+.player-video iframe,
+.player-video video {
     position: absolute;
     inset: 0;
     width: 100%;

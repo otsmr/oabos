@@ -31,8 +31,8 @@ android {
         applicationId = "de.oabos.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.4.2"
+        versionCode = 23
+        versionName = "0.5.0"
         buildConfigField("boolean", "TV_BUILD", tvBuild.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -79,6 +79,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.zxing:core:3.5.4")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-svg:2.7.0")
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
     testImplementation("junit:junit:4.13.2")

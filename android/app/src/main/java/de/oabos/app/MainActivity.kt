@@ -112,6 +112,7 @@ import kotlinx.coroutines.withContext
 
 private enum class Tab(val label: String, val icon: Int) {
     FEED("Feed", R.drawable.ic_feed), EXPLORE("Explore", R.drawable.ic_explore),
+    CCC("CCC", R.drawable.ic_ccc),
     DOWNLOADS("Downloads", R.drawable.ic_download), LIBRARY("Library", R.drawable.ic_library),
 }
 
@@ -273,6 +274,8 @@ class MainActivity : ComponentActivity() {
         var library by rememberSaveable { mutableStateOf(Library.FAVORITES) }
         val feedScroll = rememberLazyGridState()
         val exploreScroll = rememberLazyGridState()
+        val conferenceScroll = key(app.ccc.allEvents) { rememberLazyGridState() }
+        val talkScroll = key(app.ccc.conference?.acronym) { rememberLazyGridState() }
         val hapticFeedback = LocalHapticFeedback.current
         val accessibility = LocalAccessibilityManager.current
         val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -338,6 +341,7 @@ class MainActivity : ComponentActivity() {
                 avatarChannelOrigin = null
                 discoveryChannel = null
             }
+            if (next == Tab.CCC && tab == Tab.CCC && !settings && app.ccc.conference != null) app.ccc.close()
             tab = next
             settings = false
             selected = emptyMap()
@@ -413,6 +417,7 @@ class MainActivity : ComponentActivity() {
                     avatarChannelOrigin?.let(::switchTab)
                 }
                 profileIndex != null -> profileIndex = null
+                tab == Tab.CCC && app.ccc.conference != null -> app.ccc.close()
                 tab == Tab.EXPLORE && showProfiles -> showProfiles = false
                 tab != Tab.FEED -> switchTab(Tab.FEED)
             }
@@ -476,7 +481,9 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         if (!settings) {
-                            if (!app.busy) ToolButton(enabled = canEdit, onClick = {
+                            if (tab == Tab.CCC) ToolButton(enabled = online && !app.ccc.loading, onClick = app.ccc::refresh) {
+                                Icon(Icons.Default.Refresh, "Refresh")
+                            } else if (!app.busy) ToolButton(enabled = canEdit, onClick = {
                                 if (tab == Tab.EXPLORE) app.explore() else app.refresh(force = tab == Tab.FEED)
                             }) { Icon(Icons.Default.Refresh, "Refresh") }
                             ToolButton(onClick = { showSubscriptions = true }) { Icon(Icons.Default.Menu, "Subscriptions") }
@@ -565,6 +572,14 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                            Tab.CCC -> CccScreen(app.ccc, conferenceScroll, app.ccc::open, ::back) { talks ->
+                                VideoList(talks, app, selecting, selected, canEdit, { browseOrSelect(it, talks) },
+                                    ::downloadVideo, state = talkScroll,
+                                    onSelect = if (selecting) null else { video ->
+                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        selected = mapOf(video.id to video)
+                                    })
+                            }
                             Tab.DOWNLOADS -> DownloadScreen(app, account, canEdit, ::downloadVideo)
                             Tab.LIBRARY -> Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 12.dp),
@@ -592,7 +607,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    AnimatedVisibility(selecting && (tab == Tab.FEED || tab == Tab.EXPLORE) && !settings) {
+                    AnimatedVisibility(selecting && (tab == Tab.FEED || tab == Tab.EXPLORE || tab == Tab.CCC) && !settings) {
                         BatchVideoActions(selected.values.toList(), app, canEdit, ::queueDownloads) { selected = emptyMap() }
                     }
                 }
@@ -670,11 +685,14 @@ class MainActivity : ComponentActivity() {
                 val videoWidth = if (sideBySide) maxWidth * .62f else maxWidth
                 val videoHeight = if (expanded || sideBySide) maxHeight else minOf(videoWidth * 9 / 16, maxHeight)
                 Box(Modifier.width(videoWidth).height(videoHeight).background(Color.Black)) {
-                    if (canPlay) {
+                    if (canPlay && file == null && video.talk != null && app.stream == null) {
+                        TalkLoading(app.streamIssue)
+                    } else if (canPlay) {
                         VideoPlayer(video, file, app.history[video.storageId]?.local?.resume ?: 0.0, pip, sponsorSegments,
                             { app.playing?.let { it.storageId != video.storageId && app.downloadedVideo(it) == null } ?: true },
                             { seconds, duration, sync -> app.record(video, seconds, duration, sync) },
-                            { app.ended(video) }, ::pipPlaybackChanged, ::pipControlChanged, Modifier.fillMaxSize())
+                            { app.ended(video) }, ::pipPlaybackChanged, ::pipControlChanged, Modifier.fillMaxSize(),
+                            stream = app.stream.takeIf { file == null })
                     } else {
                         Text("Download this video to watch offline.", Modifier.align(Alignment.Center).padding(16.dp),
                             color = Color.White)
@@ -713,9 +731,10 @@ class MainActivity : ComponentActivity() {
                     VideoActions(video, app, canEdit,
                         onDownload = onDownload.takeIf { download == null && app.downloadedVideo(video) == null },
                         onDelete = download?.let { { confirmDelete = true } },
-                        onYouTube = if (download == null && !app.downloadsOnly) {
-                            { openUrl("https://www.youtube.com/watch?v=${video.id}") }
+                        onWebsite = if (download == null && !app.downloadsOnly) {
+                            { openUrl(video.talk?.link ?: "https://www.youtube.com/watch?v=${video.id}") }
                         } else null)
+                    TalkTags(video, maxLines = 3)
                     if (app.details.isNotBlank()) VideoDescription(app.details)
                 }
             }
@@ -791,7 +810,7 @@ private fun NextVideoRow(video: Video, app: AppController, canEdit: Boolean, pla
                     VideoByline(video)
                 }
             }
-            if (!video.localOnly) ToolButton(enabled = canEdit, onClick = { app.toggleQueue(video) }) {
+            if (video.synced) ToolButton(enabled = canEdit, onClick = { app.toggleQueue(video) }) {
                 Icon(painterResource(R.drawable.ic_library),
                     if (queued) "Remove from autoplay" else "Add to autoplay",
                     tint = if (queued) MaterialTheme.colorScheme.primary else LocalContentColor.current)
@@ -1005,6 +1024,7 @@ private fun VideoCard(
                 Text(video.title, style = MaterialTheme.typography.titleMedium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 VideoByline(video)
+                TalkTags(video)
             }
             if (!selecting && !downloaded) ToolButton(onClick = download) {
                 Icon(painterResource(R.drawable.ic_download), "Download", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1105,13 +1125,14 @@ internal fun VideoQuickActions(video: Video, app: AppController, canEdit: Boolea
     val favorite = current?.favorites?.any { it.id == video.id } == true
     val queued = current?.queue?.any { it.id == video.id } == true
     val editable = current != null && (canEdit || (!current.modern && !app.busy))
-    ThumbnailAction(favorite, editable, { app.favorite(video) }) {
+    if (video.synced) ThumbnailAction(favorite, editable, { app.favorite(video) }) {
         Icon(Icons.Default.Favorite, if (favorite) "Remove favorite" else "Add to favorites", Modifier.size(19.dp))
     }
     val watched = app.isWatched(video)
     ThumbnailAction(watched, !watched, { app.markWatched(listOf(video)) }) {
         Icon(Icons.Default.Check, if (watched) "Watched" else "Mark as watched", Modifier.size(19.dp))
     }
+    if (!video.synced) return
     ThumbnailAction(queued, editable, { app.toggleQueue(video) }) {
         Icon(painterResource(R.drawable.ic_library), if (queued) "Remove from autoplay" else "Add to autoplay",
             Modifier.size(20.dp))
@@ -1147,7 +1168,7 @@ internal fun EmptyState(icon: Int, message: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VideoActions(video: Video, app: AppController, canEdit: Boolean,
-    onDownload: (() -> Unit)?, onDelete: (() -> Unit)?, onYouTube: (() -> Unit)?,
+    onDownload: (() -> Unit)?, onDelete: (() -> Unit)?, onWebsite: (() -> Unit)?,
 ) {
     val current = app.feed
     val favorite = current?.favorites?.any { it.id == video.id } == true
@@ -1157,7 +1178,7 @@ private fun VideoActions(video: Video, app: AppController, canEdit: Boolean,
     val watched = app.isWatched(video)
     val activeColor = MaterialTheme.colorScheme.primary
     FlowRow {
-        if (!video.localOnly) {
+        if (video.synced) {
             ToolButton(onClick = { app.toggleTvQueue(video) }, enabled = canEdit) {
                 Icon(painterResource(R.drawable.ic_tv), if (onTv) "Remove from TV watch list" else "Watch on TV",
                     tint = if (onTv) activeColor else LocalContentColor.current)
@@ -1171,7 +1192,7 @@ private fun VideoActions(video: Video, app: AppController, canEdit: Boolean,
             Icon(Icons.Default.Check, if (watched) "Watched" else "Mark as watched",
                 tint = if (watched) activeColor else LocalContentColor.current)
         }
-        if (!video.localOnly) ToolButton(onClick = { app.toggleQueue(video) }, enabled = editable) {
+        if (video.synced) ToolButton(onClick = { app.toggleQueue(video) }, enabled = editable) {
             Icon(painterResource(R.drawable.ic_library), if (queued) "Remove from autoplay" else "Add to autoplay",
                 tint = if (queued) activeColor else LocalContentColor.current)
         }
@@ -1181,8 +1202,8 @@ private fun VideoActions(video: Video, app: AppController, canEdit: Boolean,
         if (onDelete != null) ToolButton(onClick = onDelete) {
             Icon(Icons.Default.Delete, "Delete download", tint = MaterialTheme.colorScheme.error)
         }
-        if (onYouTube != null) ToolButton(onClick = onYouTube) {
-            Icon(Icons.Default.PlayArrow, "Open in YouTube")
+        if (onWebsite != null) ToolButton(onClick = onWebsite) {
+            Icon(Icons.Default.PlayArrow, if (video.talk != null) "Open on media.ccc.de" else "Open in YouTube")
         }
     }
 }
@@ -1218,7 +1239,7 @@ private fun BatchVideoActions(
                         Triple("autoplay", feed?.queue.orEmpty(), app::setQueued),
                         Triple("TV watch list", feed?.tvQueue.orEmpty(), app::setTvQueue),
                     )
-                    for ((name, list, change) in lists) {
+                    if (videos.any(Video::synced)) for ((name, list, change) in lists) {
                         val ids = list.map(Video::id).toSet()
                         val allowed = if (name == "TV watch list") canEdit else editable
                         if (videos.any { it.id !in ids }) DropdownMenuItem(

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,6 +31,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -49,6 +51,7 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
     var playerFocused by remember { mutableStateOf(false) }
     var focusControls by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
+    var showDetails by remember { mutableStateOf(false) }
     var interaction by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(false) }
     var control by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
@@ -93,8 +96,8 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
             focusControls = false
         }
     }
-    LaunchedEffect(controlsVisible, playing, interaction) {
-        if (controlsVisible && playing) {
+    LaunchedEffect(controlsVisible, playing, interaction, showDetails) {
+        if (controlsVisible && playing && !showDetails) {
             delay(4500)
             hideControls()
         }
@@ -102,6 +105,8 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
     BackHandler {
         if (controlsVisible && canPlay) hideControls() else app.closePlayer()
     }
+
+    if (showDetails) TvTalkDetails(video, app.detailViews ?: video.views, app.details) { showDetails = false }
 
     Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(playerFocus)
         .onFocusChanged { playerFocused = it.isFocused }
@@ -131,13 +136,14 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
             contentDescription = "Video player"
             stateDescription = video.title
         }) {
-        if (canPlay) VideoPlayer(
+        if (canPlay && file == null && video.talk != null && app.stream == null) TalkLoading(app.streamIssue)
+        else if (canPlay) VideoPlayer(
             video, file, resume, false, segments,
             { app.playing?.let { it.storageId != video.storageId && app.downloadedVideo(it) == null } ?: true },
             { seconds, length, sync -> app.record(video, seconds, length, sync) },
             { app.ended(video) }, { playing = it }, { control = it }, Modifier.fillMaxSize(),
             onSeekControl = { seek = it }, remoteMode = true,
-            onProgress = { seconds, length -> position = seconds; duration = length },
+            onProgress = { seconds, length -> position = seconds; duration = length }, stream = app.stream.takeIf { file == null },
         ) else Text("Connect to the internet to play this video.", Modifier.align(Alignment.Center), color = Color.White)
 
         AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut()) {
@@ -148,6 +154,13 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
                         .padding(start = 40.dp, end = 40.dp, top = 40.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (video.talk != null) {
+                        Text(video.title, color = Color.White, style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        VideoByline(video, app.detailViews ?: video.views, MaterialTheme.typography.bodyMedium,
+                            Color.White.copy(alpha = .75f))
+                        TalkTags(video)
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(playbackTime(position), color = Color.White, style = MaterialTheme.typography.labelLarge)
                         Text(if (duration > 0) playbackTime(duration) else app.videoDurationLabel(video).ifBlank { "–:–" },
@@ -200,6 +213,8 @@ internal fun TvPlayerScreen(app: AppController, video: Video) {
                         TvPlaybackButton("Next video", next != null, onClick = { next?.let(app::playNext) }) {
                             Icon(painterResource(R.drawable.ic_skip_next), null)
                         }
+                        if (video.talk != null) TvPlaybackButton("Description", app.details.isNotBlank(),
+                            onClick = { showDetails = true }) { Icon(Icons.Default.Info, null) }
                     }
                 }
             }

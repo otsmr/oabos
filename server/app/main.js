@@ -19,7 +19,7 @@ let cinemaMode = false;
 let controlsIdleTimer = null;
 
 // Feed and navigation state
-let currentFilter = 'all'; // 'all' | 'watch-later' | 'explore' | 'channel:<id>' | 'group:<id>'
+let currentFilter = 'all'; // 'all' | 'watch-later' | 'explore' | 'ccc' | 'channel:<id>' | 'group:<id>'
 let feedLoading = false;
 let feedStatusTimer = null;
 let openModalElement = null;
@@ -27,6 +27,11 @@ const subscriptions = window.subscriptions || [];
 let channelGroups = window.channelGroups || [];
 let collapsedGroups = new Set();
 const appIcons = window.appIcons || {};
+
+// Talks from media.ccc.de have other ids. The server only knows YouTube videos.
+function isYouTubeID(videoID) {
+    return /^[A-Za-z0-9_-]{11}$/.test(videoID || "");
+}
 
 function getWatchProgress(videoID) {
     try {
@@ -91,6 +96,7 @@ function renderWatchProgress() {
 }
 
 function syncProgressToServer(videoID, time, duration, percentage) {
+    if (!isYouTubeID(videoID)) return;
     const formData = new FormData();
     formData.append('type', 'save_progress');
     formData.append('video_id', videoID);
@@ -210,11 +216,13 @@ function currentView() {
         directory: exploring && exploreDirectory,
         profile: exploring ? exploreProfiles[exploreSelected]?.name ?? null : null,
         channel: exploring ? exploreChannel?.youtube_id ?? null : null,
+        conference: currentFilter === "ccc" ? cccConference : null,
     };
 }
 
 function sameView(a, b) {
-    return !!a && !!b && a.filter === b.filter && !!a.directory === !!b.directory && a.profile === b.profile && a.channel === b.channel;
+    return !!a && !!b && a.filter === b.filter && !!a.directory === !!b.directory && a.profile === b.profile && a.channel === b.channel &&
+        (a.conference ?? null) === (b.conference ?? null);
 }
 
 // The view below is kept, so the explore back buttons can tell whether stepping back leads there
@@ -233,7 +241,7 @@ function pushView() {
 function knownFilter(filter) {
     if (filter.startsWith("channel:")) return subscriptions.some(channel => channel.id === filter.slice(8)) ? filter : "all";
     if (filter.startsWith("group:")) return channelGroups.some(group => group.id === filter.slice(6)) ? filter : "all";
-    return ["watch-later", "starred", "explore"].includes(filter) ? filter : "all";
+    return ["watch-later", "starred", "explore", "ccc"].includes(filter) ? filter : "all";
 }
 
 function restoreView(view) {
@@ -241,7 +249,9 @@ function restoreView(view) {
     if (sameView(view, currentView())) return;
     const filter = knownFilter(view.filter);
     if (filter === "explore") exploreRestore = view;
+    if (filter === "ccc") cccConference = view.conference ?? null;
     if (filter !== currentFilter) filterFeed(filter, false);
+    else if (filter === "ccc") renderCcc();
     else if (filter === "explore" && !exploreLoading) showExploreView();
 }
 
@@ -314,7 +324,7 @@ let feedPageRetryAt = 0;
 function syncWatchedButtons() {
     document.querySelectorAll("[data-mark-watched]").forEach(button => {
         const id = button.dataset.markWatched || activeVideoID;
-        button.hidden = !id || watchedVideos.has(id);
+        button.hidden = !isYouTubeID(id) || watchedVideos.has(id);
         button.disabled = pendingWatched.has(id);
     });
 }
@@ -346,7 +356,7 @@ async function syncWatchedVideos() {
 document.addEventListener("visibilitychange", syncWatchedVideos);
 
 async function markWatched(videoID) {
-    if (!videoID || watchedVideos.has(videoID) || pendingWatched.has(videoID)) return;
+    if (!isYouTubeID(videoID) || watchedVideos.has(videoID) || pendingWatched.has(videoID)) return;
     pendingWatched.add(videoID);
     syncWatchedButtons();
     try {
@@ -595,6 +605,15 @@ function unmountPlayerIframe() {
     }
     activeMessageListener = null;
     activeMessageTarget = null;
+    if (activeIframe?.tagName === "VIDEO") {
+        // Removing the element alone would leave the download running
+        const video = activeIframe;
+        activeIframe = null;
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+        video.remove();
+    }
     activeIframe?.remove();
     activeIframe = null;
 }
@@ -604,6 +623,10 @@ function mountPlayerIframe(container, autoplay) {
     unmountPlayerIframe();
     playerSwitching = false;
     if (sponsorBlock) sponsorBlock.lastTarget = null;
+    if (!isYouTubeID(activeVideoID)) {
+        mountTalkVideo(container, autoplay);
+        return;
+    }
 
     const ownerWindow = container.ownerDocument.defaultView;
     const iframe = container.ownerDocument.createElement("iframe");
@@ -789,7 +812,9 @@ function renderUpNext(card) {
 
         button.append(thumbnailWrapper, text);
         // The card's own toggle, so syncWatchLater keeps both in the same state
-        row.append(button, other.closest(".feed-item").querySelector(".watch-later-btn").cloneNode(true));
+        row.append(button);
+        const watchLater = other.closest(".feed-item").querySelector(".watch-later-btn");
+        if (watchLater) row.append(watchLater.cloneNode(true));
         return row;
     }));
     $("#playerMoreTitle").textContent = grid?.dataset.title || filterTitle(currentFilter);
@@ -841,6 +866,9 @@ function renderVideoDetails(card, details) {
 
     playerDescriptionText.replaceChildren(...linkifyText(description));
     playerDescriptionText.hidden = !description;
+    const tags = feedItem?.querySelector(".talk-tags")?.textContent || "";
+    $("#playerTags").textContent = tags;
+    $("#playerTags").hidden = !tags;
     playerDescription.hidden = views === null && !description;
     setDescriptionExpanded(false);
 }
@@ -851,9 +879,17 @@ async function loadVideoDetails(card) {
     const channelID = feedItem?.dataset.channelId;
     const youtubeID = feedItem?.dataset.youtubeId; // videos from the explore view
     renderVideoDetails(card, videoDetails.get(videoID));
-    if (videoDetails.has(videoID) || (!channelID && !youtubeID)) return;
+    const isTalk = !isYouTubeID(videoID);
+    if (videoDetails.has(videoID) || (!isTalk && !channelID && !youtubeID)) return;
 
     try {
+        if (isTalk) {
+            const talk = await loadCccEvent(videoID);
+            const details = { description: talk.description, views: talk.view_count ?? null };
+            videoDetails.set(videoID, details);
+            if (activeVideoID === videoID) renderVideoDetails(card, details);
+            return;
+        }
         const res = await postApi("video_details", { id: videoID, channel_id: channelID || "", youtube_id: youtubeID || "" });
         const data = await res.json();
         if (data.error) return;
@@ -886,7 +922,12 @@ function fillPlayerDetails(card) {
     $("#playerTime").textContent = card.querySelector(".time").textContent.trim();
     playerAvatar.style.cssText = avatar.style.cssText;
     playerAvatar.replaceChildren(...[...avatar.childNodes].map(node => node.cloneNode(true)));
-    $("#playerYoutubeLink").href = `https://www.youtube.com/watch?v=${encodeURIComponent(card.dataset.videoId)}`;
+    const isTalk = !isYouTubeID(card.dataset.videoId);
+    playerEl.dataset.talk = String(isTalk);
+    const website = $("#playerYoutubeLink");
+    website.href = isTalk ? item.dataset.talkLink || "https://media.ccc.de/" : `https://www.youtube.com/watch?v=${encodeURIComponent(card.dataset.videoId)}`;
+    website.title = isTalk ? "Auf media.ccc.de öffnen" : "Auf YouTube öffnen";
+    website.querySelector(".player-btn-label").textContent = isTalk ? "media.ccc.de" : "YouTube";
     renderUpNext(card);
     loadVideoDetails(card);
 }
@@ -905,7 +946,8 @@ function openVideo(videoID, { card = null, keepMode = false } = {}) {
     card = card || findCard(videoID, listGrid(currentFilter) || feedGrid) || findCard(videoID);
     if (!card) return;
 
-    const reusePlayer = keepMode && !!activeIframe;
+    // Only the YouTube player can load another video
+    const reusePlayer = keepMode && activeIframe?.tagName === "IFRAME" && isYouTubeID(videoID);
     if (reusePlayer) {
         saveActiveProgress();
         document.querySelectorAll(".video-card.is-playing").forEach(other => other.classList.remove("is-playing"));
@@ -972,7 +1014,7 @@ async function enterPictureInPicture() {
     }
 
     const style = pipWindow.document.createElement("style");
-    style.textContent = "html, body { margin: 0; height: 100%; background: #000; overflow: hidden; } iframe { display: block; width: 100%; height: 100%; border: 0; }";
+    style.textContent = "html, body { margin: 0; height: 100%; background: #000; overflow: hidden; } iframe, video { display: block; width: 100%; height: 100%; border: 0; }";
     pipWindow.document.head.appendChild(style);
     pipWindow.document.title = $("#playerTitle").textContent;
 
@@ -1017,6 +1059,10 @@ playerEl?.addEventListener("click", event => {
 
 // Open YouTube at the current position and pause the embedded player
 $("#playerYoutubeLink")?.addEventListener("click", event => {
+    if (activeIframe?.tagName === "VIDEO") {
+        activeIframe.pause();
+        return;
+    }
     const time = Math.floor(activeCurrentTime);
     event.currentTarget.href = `https://www.youtube.com/watch?v=${encodeURIComponent(activeVideoID)}${time > 0 ? `&t=${time}s` : ''}`;
     sendPlayerCommand(activeIframe, 'pauseVideo');
@@ -1315,6 +1361,7 @@ function filterTitle(filter) {
     if (filter === "watch-later") return "Autoplay";
     if (filter === "starred") return "Favoriten";
     if (filter === "explore") return "Entdecken";
+    if (filter === "ccc") return "CCC";
     if (filter.startsWith("channel:")) return subscriptions.find(channel => channel.id === filter.slice(8))?.name || "Alle Videos";
     if (filter.startsWith("group:")) return channelGroups.find(group => group.id === filter.slice(6))?.name || "Alle Videos";
     return "Alle Videos";
@@ -1324,8 +1371,10 @@ function filterTitle(filter) {
 function applyFilter() {
     const exploring = currentFilter === "explore";
     if (exploreView) exploreView.hidden = !exploring;
-    if (feedViews) feedViews.hidden = exploring;
-    if (exploring || !feedGrid) return;
+    const ccc = currentFilter === "ccc";
+    if (cccView) cccView.hidden = !ccc;
+    if (feedViews) feedViews.hidden = exploring || ccc;
+    if (exploring || ccc || !feedGrid) return;
 
     const list = listGrid(currentFilter);
     const channels = channelsForFilter(currentFilter);
@@ -1366,6 +1415,7 @@ function syncFilterButtons() {
 }
 
 function filterFeed(filter, record = true) {
+    if (filter === "ccc" && record) cccConference = null;
     currentFilter = filter;
     applyFilter();
     syncFilterButtons();
@@ -1379,6 +1429,7 @@ function filterFeed(filter, record = true) {
     window.scrollTo({ top: 0 });
     closeSidebar();
     if (filter === "explore") loadExplore();
+    if (filter === "ccc") renderCcc();
     if (record) pushView();
 }
 
@@ -1489,6 +1540,7 @@ function renderChips() {
         ["watch-later", "Autoplay"],
         ["starred", "Favoriten"],
         ["explore", "Entdecken"],
+        ["ccc", "CCC"],
         ...channelGroups.map(group => [`group:${group.id}`, group.name, true]),
         ...[...subscriptions].sort(byName).map(channel => [`channel:${channel.id}`, channel.name]),
     ];
@@ -2471,7 +2523,8 @@ refreshButton?.addEventListener("click", () => {
     if (currentFilter === "explore") {
         exploreRestore = currentView();
         loadExplore();
-    } else loadChannelFeeds(subscriptions.map(channel => channel.id), true);
+    } else if (currentFilter === "ccc") refreshCcc();
+    else loadChannelFeeds(subscriptions.map(channel => channel.id), true);
 });
 
 document.addEventListener("DOMContentLoaded", () => {

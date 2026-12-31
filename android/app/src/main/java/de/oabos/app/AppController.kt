@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,6 +38,7 @@ class AppController(
     private var cachedDurations by mutableStateOf(emptyMap<String, Long>())
     private var feedSession = FeedSession()
     val downloads = Downloads(context)
+    val ccc = CccLibrary(context, scope)
 
     var account by mutableStateOf<Account?>(null)
         private set
@@ -63,6 +65,11 @@ class AppController(
     var detailViews by mutableStateOf<Long?>(null)
         private set
     var playing by mutableStateOf<Video?>(null)
+        private set
+    /** Address of the recording while a talk from media.ccc.de plays without a download. */
+    var stream by mutableStateOf<String?>(null)
+        private set
+    var streamIssue by mutableStateOf("")
         private set
     private var playbackList by mutableStateOf<List<Video>>(emptyList())
     private enum class PlaybackQueue { AUTOPLAY, TV_WATCH_LIST, NONE }
@@ -288,7 +295,7 @@ class AppController(
     fun setQueued(videos: List<Video>, add: Boolean?) = task {
         val saved = account ?: return@task
         val current = feed ?: return@task
-        val candidates = videos.filterNot(Video::localOnly).distinctBy(Video::id)
+        val candidates = videos.filter(Video::synced).distinctBy(Video::id)
         val queued = current.queue.map(Video::id).toSet()
         val added = candidates.filter { it.id !in queued && add != false }
         val removed = candidates.filter { it.id in queued && add != true }.map(Video::id).toSet()
@@ -332,7 +339,7 @@ class AppController(
         val client = saved.client()
         val changes = mutableListOf<Pair<Video, Boolean>>()
         try {
-            for (video in videos.filterNot(Video::localOnly).distinctBy(Video::id)) {
+            for (video in videos.filter(Video::synced).distinctBy(Video::id)) {
                 val exists = video.id in existing
                 val enabled = add ?: !exists
                 if (enabled == exists) continue
@@ -509,13 +516,13 @@ class AppController(
         val saved = account ?: return
         val file = download?.let { downloads.media(saved.key, it) }
         if (file == null) {
-            if (!video.localOnly) queueVideoDuration(video.id)
+            if (video.synced) queueVideoDuration(video.id)
         } else if (inspectedMedia.add(file)) {
             scope.launch {
                 val seconds = withContext(Dispatchers.IO) { file.videoDurationSeconds() }
                 if (account?.key != saved.key) return@launch
                 if (seconds != null) saveVideoDurations(saved, mapOf(video.storageId to seconds))
-                else if (!video.localOnly) queueVideoDuration(video.id)
+                else if (video.synced) queueVideoDuration(video.id)
             }
         }
     }
@@ -579,8 +586,14 @@ class AppController(
         playedVideos = playedVideos + video.id
         details = ""
         detailViews = null
-        if (television) return
+        stream = null
+        streamIssue = ""
         val saved = account ?: return
+        if (video.talk != null) {
+            openTalk(saved, video, video.talk)
+            return
+        }
+        if (television) return
         detailsJob = scope.launch {
             val cached = withContext(Dispatchers.IO) { store.videoDetails(saved.key, video.storageId) }
             details = cached?.description.orEmpty()
@@ -599,6 +612,34 @@ class AppController(
         }
     }
 
+    private fun openTalk(saved: Account, video: Video, talk: Talk) {
+        detailsJob = scope.launch {
+            val cached = withContext(Dispatchers.IO) { store.videoDetails(saved.key, video.storageId) }
+            details = cached?.description.orEmpty()
+            detailViews = video.views ?: cached?.views
+            val downloaded = downloadedVideo(video) != null
+            if (downloaded && details.isNotBlank()) return@launch
+            if (network.activeNetwork == null) {
+                streamIssue = "Connect to the internet and open this talk again."
+                return@launch
+            }
+            val event = withContext(Dispatchers.IO) {
+                runCatching {
+                    CccClient.event(video.id).also { store.saveVideoDetails(saved.key, video.storageId, it.details) }
+                }.getOrNull()
+            }
+            ensureActive()
+            if (event == null) {
+                streamIssue = "media.ccc.de is unreachable. Check your connection."
+                return@launch
+            }
+            details = event.details.description
+            detailViews = event.details.views ?: detailViews
+            stream = event.recordings.pick(Quality.HIGH, talk.language)?.url
+            if (stream == null) streamIssue = "media.ccc.de has no playable recording of this talk."
+        }
+    }
+
     fun closePlayer() {
         detailsJob?.cancel()
         playing = null
@@ -609,6 +650,8 @@ class AppController(
         playbackQueue = PlaybackQueue.NONE
         details = ""
         detailViews = null
+        stream = null
+        streamIssue = ""
     }
 
     fun ended(video: Video) {
@@ -664,7 +707,7 @@ class AppController(
                 if (entry.revision > (history[video.storageId]?.revision ?: -1)) {
                     history = history + (video.storageId to entry)
                 }
-                if (sync && !video.localOnly) ProgressSync.request(context)
+                if (sync && video.synced) ProgressSync.request(context)
             }
         }
     }
