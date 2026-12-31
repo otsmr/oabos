@@ -1,9 +1,12 @@
 package de.oabos.app
 
 import java.io.IOException
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
 import org.json.JSONObject
 
+// The Forgejo server and private repository that publish the releases.
+internal const val UPDATE_SERVER = "https://git.oproj.de"
 internal const val UPDATE_REPOSITORY = "otsmr/oabos"
 internal const val UPDATE_MANIFEST = "oabos-update.json"
 internal const val MAX_UPDATE_BYTES = 512L * 1024 * 1024
@@ -37,14 +40,16 @@ internal data class AppUpdate(
     }
 }
 
-internal fun releaseAssetUrl(url: String, tag: String, name: String): String {
-    val parsed = url.toHttpUrlOrNull() ?: throw IOException("GitHub returned an invalid download URL.")
-    require(parsed.isHttps && parsed.host == "github.com" && parsed.port == 443 &&
-        parsed.username.isEmpty() && parsed.password.isEmpty() && parsed.query == null && parsed.fragment == null &&
-        parsed.pathSegments == listOf("otsmr", "oabos", "releases", "download", tag, name)) {
-        "The update must come from $UPDATE_REPOSITORY on GitHub."
-    }
-    return parsed.toString()
+internal fun releaseAssetUrl(tag: String, name: String): String =
+    "$UPDATE_SERVER/".toHttpUrl().newBuilder().addPathSegments(UPDATE_REPOSITORY).addPathSegments("releases/download")
+        .addPathSegment(tag).addPathSegment(name).build().toString()
+
+/** Every request that carries the access token is built here, so it can only go to our own server. */
+internal fun updateRequest(url: String, token: String): Request {
+    val target = url.toHttpUrl()
+    val server = UPDATE_SERVER.toHttpUrl()
+    require(target.isHttps && target.host == server.host && target.port == server.port) { "The update must come from ${server.host}." }
+    return Request.Builder().url(target).header("Authorization", "token $token").build()
 }
 
 internal fun selectAppUpdate(
@@ -71,8 +76,5 @@ internal fun selectAppUpdate(
     require(size in 1..MAX_UPDATE_BYTES && size == asset.getLong("size") && Regex("[a-f0-9]{64}").matches(digest)) {
         "The release has invalid APK verification information."
     }
-    asset.text("digest").takeIf { it.isNotBlank() }?.let {
-        require(it == "sha256:$digest") { "The release APK checksum does not match its manifest." }
-    }
-    return AppUpdate(version, name, desired, releaseAssetUrl(asset.getString("browser_download_url"), tag, desired), digest, size)
+    return AppUpdate(version, name, desired, releaseAssetUrl(tag, desired), digest, size)
 }

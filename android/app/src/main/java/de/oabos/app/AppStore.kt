@@ -23,16 +23,43 @@ data class Account(val server: String, val userId: String, val username: String,
     fun client() = OabosClient(server, cookies)
 }
 
+/** Encrypts small secrets with a key that never leaves this device. */
+internal object SecretBox {
+    fun encrypt(text: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        return Base64.encodeToString(cipher.iv + cipher.doFinal(text.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+    }
+
+    fun decrypt(data: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val bytes = Base64.decode(data, Base64.DEFAULT)
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+        return cipher.doFinal(bytes.copyOfRange(12, bytes.size)).toString(Charsets.UTF_8)
+    }
+
+    @Synchronized private fun key(): SecretKey {
+        // The original alias: a new one would sign everyone out.
+        val alias = "oabos-session"
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return (keyStore.getKey(alias, null) as? SecretKey) ?: KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore",
+        ).apply {
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build())
+        }.generateKey()
+    }
+}
+
 class SessionStore(context: Context) {
     private val preferences = context.getSharedPreferences("session", Context.MODE_PRIVATE)
 
     fun load(): Account? {
         val data = preferences.getString("account", null) ?: return null
         return runCatching {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val bytes = Base64.decode(data, Base64.DEFAULT)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-            val json = JSONObject(cipher.doFinal(bytes.copyOfRange(12, bytes.size)).toString(Charsets.UTF_8))
+            val json = JSONObject(SecretBox.decrypt(data))
             Account(json.getString("server"), json.getString("id"), json.getString("username"),
                 json.optJSONArray("cookies").strings())
         }.getOrElse {
@@ -42,29 +69,13 @@ class SessionStore(context: Context) {
     }
 
     fun save(account: Account) {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
         val json = JSONObject().put("server", account.server).put("id", account.userId)
             .put("username", account.username).put("cookies", JSONArray(account.cookies))
-        val encrypted = cipher.iv + cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8))
-        check(preferences.edit().putString("account", Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit())
+        check(preferences.edit().putString("account", SecretBox.encrypt(json.toString())).commit())
     }
 
     fun clear() {
         check(preferences.edit().remove("account").commit())
-    }
-
-    private fun key(): SecretKey = synchronized(SessionStore::class.java) {
-        val alias = "oabos-session"
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (keyStore.getKey(alias, null) as? SecretKey) ?: KeyGenerator.getInstance(
-            KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore",
-        ).apply {
-            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .build())
-        }.generateKey()
     }
 }
 

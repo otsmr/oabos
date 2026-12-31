@@ -52,4 +52,4 @@ On TV, move between videos with the D-pad and press **OK** to play full screen. 
 
 ### Updates
 
-Phone and TV check for updates automatically on startup and daily in the background. To install an update, open **Settings → App updates → Update now** and confirm in Android's installer. Allow OAbos to install apps if prompted.
+Updates come from the private Forgejo repository. Enter an access token once under **Settings → App updates** (see [App updates](android/docs/IMPLEMENTATION.md#app-updates)). Phone and TV then check for updates automatically on startup and daily in the background. To install an update, open **Settings → App updates → Update now** and confirm in Android's installer. Allow OAbos to install apps if prompted.

@@ -27,14 +27,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONObject
 
 internal data class AppUpdateState(
     val update: AppUpdate? = null, val checking: Boolean = false, val downloading: Boolean = false,
     val progress: Int = 0, val ready: Boolean = false, val pendingInstall: Boolean = false,
     val permissionRequired: Boolean = false, val error: String = "", val status: String = "",
-    val snoozedVersion: Long = 0,
+    val snoozedVersion: Long = 0, val hasToken: Boolean = false,
 )
 
 internal fun PackageInfo.code(): Long = if (Build.VERSION.SDK_INT >= 28) longVersionCode else versionCode.toLong()
@@ -45,7 +44,7 @@ private fun InputStream.readBoundedBytes(limit: Int): ByteArray {
     while (true) {
         val count = read(buffer)
         if (count < 0) break
-        require(output.size() + count <= limit) { "GitHub returned an oversized update response." }
+        require(output.size() + count <= limit) { "The server returned an oversized update response." }
         output.write(buffer, 0, count)
     }
     return output.toByteArray()
@@ -104,13 +103,32 @@ internal class AppUpdates private constructor(private val context: Context) {
             pendingInstall = ready && preferences.getBoolean("pending_install", false),
             permissionRequired = ready && !context.packageManager.canRequestPackageInstalls(),
             status = preferences.getString("status", "").orEmpty(),
-            snoozedVersion = preferences.getLong("snoozed_version", 0)) }
+            snoozedVersion = preferences.getLong("snoozed_version", 0),
+            hasToken = preferences.contains("token")) }
         // Remove APKs left by an already installed update; never keep old downloads indefinitely.
         if (update == null && !mutable.value.downloading) File(context.cacheDir, "updates").listFiles()
             ?.filter { it.name.matches(Regex("oabos-[0-9]+\\.apk")) }?.forEach { it.delete() }
     }
 
+    internal fun token(): String? = preferences.getString("token", null)?.let { runCatching { SecretBox.decrypt(it) }.getOrNull() }
+
+    fun saveToken(value: String) {
+        val token = value.trim()
+        // A header cannot hold other characters; a Forgejo token is hexadecimal.
+        if (!Regex("[A-Za-z0-9_-]+").matches(token)) { error("This is not a valid access token."); return }
+        try { preferences.edit().putString("token", SecretBox.encrypt(token)).apply() }
+        catch (_: Exception) { error("Could not store the access token on this device."); return }
+        checkNow()
+    }
+
+    fun removeToken() {
+        cancelDownload()
+        preferences.edit().remove("token").remove("release").remove("status").remove("last_checked").remove("last_attempted").apply()
+        mutable.update { it.copy(error = "") }
+    }
+
     suspend fun check(force: Boolean = false) {
+        if (!preferences.contains("token")) return
         if (mutable.value.checking || mutable.value.downloading || mutable.value.pendingInstall) return
         val now = System.currentTimeMillis()
         val elapsed = now - preferences.getLong("last_checked", 0)
@@ -121,30 +139,33 @@ internal class AppUpdates private constructor(private val context: Context) {
         preferences.edit().putLong("last_attempted", now).apply()
         mutable.update { it.copy(checking = true, error = "") }
         try {
-            val result = withContext(Dispatchers.IO) { fetchUpdate() }
+            val result = withContext(Dispatchers.IO) {
+                fetchUpdate(token() ?: throw IOException("The access token cannot be read. Enter it again."))
+            }
             val edit = preferences.edit().putLong("last_checked", now)
                 .putString("status", if (result == null) "No newer published version is available." else "Version ${result.versionName} is available.")
             if (result != null) edit.putString("release", result.json().toString()) else edit.remove("release")
             edit.apply()
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error(failure.message ?: "Could not check GitHub for updates.") }
+        catch (failure: Exception) { error(failure.message ?: "Could not check for updates.") }
         finally { mutable.update { it.copy(checking = false) }; reload(); checking.unlock() }
     }
 
-    private fun fetchUpdate(): AppUpdate? {
-        val releaseRequest = Request.Builder().url("https://api.github.com/repos/$UPDATE_REPOSITORY/releases/latest")
-            .header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2026-03-10")
-            .header("User-Agent", "OAbos/$installedLabel").build()
-        val release = http.newCall(releaseRequest).execute().use { response ->
-            if (response.code == 404) return null
-            if (!response.isSuccessful) throw IOException("GitHub update check returned HTTP ${response.code}. Try again later.")
-            JSONObject(response.body?.byteStream()?.use { it.readBoundedBytes(1024 * 1024) }
-                ?.toString(Charsets.UTF_8) ?: throw IOException("GitHub returned an empty release."))
-        }
-        val manifest = release.optJSONArray("assets").objects().singleOrNull { it.text("name") == UPDATE_MANIFEST }
-            ?: return null
-        val url = releaseAssetUrl(manifest.getString("browser_download_url"), release.getString("tag_name"), UPDATE_MANIFEST)
-        val contents = http.newCall(Request.Builder().url(url).build()).execute().use { response ->
+    private fun fetchUpdate(token: String): AppUpdate? {
+        val release = http.newCall(updateRequest("$UPDATE_SERVER/api/v1/repos/$UPDATE_REPOSITORY/releases/latest", token))
+            .execute().use { response ->
+                when (response.code) {
+                    401, 403 -> throw IOException("The access token was rejected. Enter a new one.")
+                    // Forgejo also hides repositories the token cannot read behind a 404.
+                    404 -> throw IOException("No release found, or the access token cannot read $UPDATE_REPOSITORY.")
+                }
+                if (!response.isSuccessful) throw IOException("The update check returned HTTP ${response.code}. Try again later.")
+                JSONObject(response.body?.byteStream()?.use { it.readBoundedBytes(1024 * 1024) }
+                    ?.toString(Charsets.UTF_8) ?: throw IOException("The update server returned an empty release."))
+            }
+        if (release.optJSONArray("assets").objects().none { it.text("name") == UPDATE_MANIFEST }) return null
+        val url = releaseAssetUrl(release.getString("tag_name"), UPDATE_MANIFEST)
+        val contents = http.newCall(updateRequest(url, token)).execute().use { response ->
             if (!response.isSuccessful) throw IOException("The update manifest is unavailable. Try again later.")
             val bytes = response.body?.byteStream()?.use { it.readBoundedBytes(64 * 1024) } ?: throw IOException("The update manifest is empty.")
             JSONObject(bytes.toString(Charsets.UTF_8))
@@ -242,7 +263,8 @@ class AppUpdateDownload(context: Context, parameters: WorkerParameters) : Corout
             val checksum = MessageDigest.getInstance("SHA-256")
             val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
                 .followSslRedirects(false).build()
-            http.newCall(Request.Builder().url(update.url).build()).execute().use { response ->
+            val token = updates.token() ?: throw IOException("Enter the access token to download the update.")
+            http.newCall(updateRequest(update.url, token)).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("Update download returned HTTP ${response.code}.")
                 val body = response.body ?: throw IOException("The update download is empty.")
                 require(body.contentLength() == -1L || body.contentLength() == update.size) { "The update download has an unexpected size." }

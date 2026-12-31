@@ -1,0 +1,35 @@
+name: Server tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: php:8.2-cli
+      options: --tmpfs /diskfull:rw,noexec,nosuid,size=1m,mode=1777
+    steps:
+      # The PHP image has neither git nor Node.js, so checkout actions do not work here.
+      - name: Fetch the source
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir /tmp/source
+          curl -fsSL -H "Authorization: token $TOKEN" \
+            "$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" |
+            tar -xz --strip-components=1 -C /tmp/source
+          chmod -R a+rX /tmp/source
+      - name: Check PHP syntax and test failed storage writes
+        shell: bash
+        run: |
+          cd /tmp/source/server
+          export OABOS_FULL_DISK_DIR=/diskfull
+          setpriv --reuid=65534 --regid=65534 --clear-groups bash -c '
+            set -euo pipefail
+            find app tests -name "*.php" -print0 | xargs -0 -n1 php -l
+            php tests/storage_test.php
+            php tests/app_api_test.php'

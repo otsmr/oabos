@@ -9,10 +9,10 @@ class UpdateReleaseTest {
     private val digest = "ab".repeat(32)
     private val phone = "oabos-arm64-v8a-release.apk"
     private val tv = "oabos-tv-release.apk"
-    private fun url(name: String) = "https://github.com/otsmr/oabos/releases/download/v0.3.1/$name"
+    private fun url(name: String) = "$UPDATE_SERVER/$UPDATE_REPOSITORY/releases/download/v0.3.1/$name"
     private fun release() = JSONObject().put("tag_name", "v0.3.1").put("draft", false).put("prerelease", false)
         .put("assets", JSONArray(listOf(phone, tv).map { name ->
-            JSONObject().put("name", name).put("size", 100).put("digest", "sha256:$digest").put("browser_download_url", url(name))
+            JSONObject().put("name", name).put("size", 100).put("browser_download_url", url(name))
         }))
     private fun manifest() = JSONObject().put("schema", 1).put("versionCode", 19).put("versionName", "0.3.1").put("minSdk", 26)
         .put("apks", JSONArray(listOf(phone, tv).map { name ->
@@ -55,18 +55,22 @@ class UpdateReleaseTest {
     @Test fun missingOrConflictingIntegrityInformationIsRejected() {
         val badDigest = manifest().apply { getJSONArray("apks").getJSONObject(0).put("sha256", "invalid") }
         rejected { select(manifest = badDigest) }
-        val changedDigest = release().apply { getJSONArray("assets").getJSONObject(0).put("digest", "sha256:${"00".repeat(32)}") }
-        rejected { select(release = changedDigest) }
         val changedSize = release().apply { getJSONArray("assets").getJSONObject(0).put("size", 101) }
         rejected { select(release = changedSize) }
     }
-    @Test fun downloadsMustUseTheExactPublicRepositoryAndAsset() {
-        listOf("http://github.com/otsmr/oabos/releases/download/v0.3.1/$phone",
-            "https://github.com.evil.example/otsmr/oabos/releases/download/v0.3.1/$phone",
-            "https://github.com/another/repo/releases/download/v0.3.1/$phone",
-            url(phone) + "?token=secret", url(phone) + "#fragment",
-            "https://user:password@github.com/otsmr/oabos/releases/download/v0.3.1/$phone").forEach { unsafe ->
-                rejected { releaseAssetUrl(unsafe, "v0.3.1", phone) }
+    @Test fun downloadsAlwaysComeFromOurRepository() {
+        // The address in the release is ignored, so it cannot redirect the download.
+        val release = release().apply { getJSONArray("assets").getJSONObject(0).put("browser_download_url", "https://evil.example/$phone") }
+        assertEquals(url(phone), select(release = release)?.url)
+        assertEquals("$UPDATE_SERVER/$UPDATE_REPOSITORY/releases/download/..%2Fx%3Fy/$phone", releaseAssetUrl("../x?y", phone))
+    }
+    @Test fun accessTokenIsOnlySentToOurServer() {
+        val request = updateRequest(url(phone), "secret")
+        assertEquals("token secret", request.header("Authorization"))
+        assertFalse(request.url.toString().contains("secret"))
+        listOf(UPDATE_SERVER.replace("https:", "http:") + "/x", "$UPDATE_SERVER.evil.example/x", "$UPDATE_SERVER:8443/x",
+            UPDATE_SERVER.replace("https://", "https://evil.example/") + "/x", "https://github.com/$UPDATE_REPOSITORY/x").forEach { unsafe ->
+                rejected { updateRequest(unsafe, "secret") }
             }
     }
     @Test fun apkIdentityMustMatchTheInstalledAppAndRelease() {

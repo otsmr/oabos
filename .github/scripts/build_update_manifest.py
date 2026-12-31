@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Describe verified release APKs for the app's GitHub updater."""
+"""Describe verified release APKs for the app's updater."""
 import argparse
 import hashlib
 import json
