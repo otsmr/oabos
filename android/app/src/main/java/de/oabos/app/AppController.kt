@@ -287,7 +287,7 @@ class AppController(
         { client, current, video, enabled ->
             if (current.modern) client.api(if (enabled) "star" else "unstar", videoFields(video))
         },
-        prepend = true,
+        prepend = true, accepts = { !it.localOnly },
     )
 
     fun toggleQueue(video: Video) = setQueued(listOf(video), null)
@@ -331,6 +331,7 @@ class AppController(
     private fun changeVideoList(
         videos: List<Video>, add: Boolean?, getList: (Feed) -> List<Video>, replace: (Feed, List<Video>) -> Feed,
         send: (OabosClient, Feed, Video, Boolean) -> Unit, prepend: Boolean = false,
+        accepts: (Video) -> Boolean = Video::synced,
     ) = task {
         val saved = account ?: return@task
         val current = feed ?: return@task
@@ -339,7 +340,7 @@ class AppController(
         val client = saved.client()
         val changes = mutableListOf<Pair<Video, Boolean>>()
         try {
-            for (video in videos.filter(Video::synced).distinctBy(Video::id)) {
+            for (video in videos.filter(accepts).distinctBy(Video::id)) {
                 val exists = video.id in existing
                 val enabled = add ?: !exists
                 if (enabled == exists) continue
@@ -361,7 +362,7 @@ class AppController(
         "id" to video.id, "title" to video.title, "channel" to video.channel,
         "channel_id" to video.channelId, "youtube_id" to video.youtubeId, "date" to video.date.toString(),
         "duration" to video.durationSeconds.toString(), "views" to video.views?.toString().orEmpty(),
-    )
+    ) + video.talk?.let { mapOf("talk" to it.json().toString(), "thumbnail" to video.thumbnail) }.orEmpty()
 
     fun setQueue(videos: List<Video>) = task { saveQueue(videos) }
 

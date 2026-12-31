@@ -82,7 +82,11 @@ function createTalkCard(talk, conference) {
     item.dataset.date = Math.floor(new Date(talk.date || talk.release_date).getTime() / 1000);
     item.dataset.views = talk.view_count ?? "";
     item.dataset.duration = seconds;
-    item.dataset.talkLink = talk.frontend_link || "";
+    const tags = talkTags(talk.tags || [], conference.acronym);
+    // Saved with a favorite, see read_talk on the server
+    item.dataset.talk = JSON.stringify({
+        event: conference.title, tags, language: talk.original_language || "", link: talk.frontend_link || "",
+    });
 
     const card = createButton("video-card clickable", null, { videoId: talk.guid });
     const thumbnail = cccElement("span", "thumbnail-wrapper");
@@ -113,14 +117,17 @@ function createTalkCard(talk, conference) {
     row.append(stats);
     const meta = cccElement("span", "video-meta");
     meta.append(row);
-    const tags = talkTags(talk.tags || [], conference.acronym);
     if (tags.length) meta.append(cccElement("span", "talk-tags", tags.join(" · ")));
     const text = cccElement("span", "video-text");
     text.append(cccElement("span", "video-title", talk.title), meta);
     const info = cccElement("span", "video-info");
     info.append(createChannelAvatar({ hue: [...name].reduce((sum, char) => (sum * 31 + char.codePointAt(0)) % 360, 0), initial: name.slice(0, 1).toUpperCase() }), text);
     card.append(thumbnail, info);
-    item.append(card);
+    const actions = cccElement("span", "card-actions");
+    const star = createButton("card-action-btn star-btn clickable", "Zu Favoriten hinzufügen", { star: talk.guid });
+    star.innerHTML = appIcons.star + appIcons.star_filled;
+    actions.append(star);
+    item.append(card, actions);
     return item;
 }
 
@@ -172,6 +179,7 @@ async function renderCcc() {
             cccTalks.dataset.title = conference.title;
             cccTalks.dataset.conference = acronym;
             renderWatchProgress();
+            syncStarred();
             const playing = activeVideoID && findCard(activeVideoID, cccTalks);
             if (playing) {
                 playing.classList.add("is-playing");

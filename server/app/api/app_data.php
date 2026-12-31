@@ -7,18 +7,19 @@ require_once __DIR__ . '/view.php';
 function app_video($value): array {
     $item = (object) $value;
     $duration = !empty($item->duration) ? (int) $item->duration : cached_duration($item->id);
+    $talk = (array) ($item->talk ?? []);
     return [
         'id' => (string) $item->id,
         'title' => (string) ($item->title ?? ''),
         'channel' => (string) ($item->channel ?? ''),
         'channel_id' => (string) ($item->channel_id ?? ''),
         'youtube_id' => (string) ($item->youtube_id ?? ''),
-        'thumbnail' => 'https://i.ytimg.com/vi/' . rawurlencode($item->id) . '/hqdefault.jpg',
+        'thumbnail' => $talk ? $talk['thumbnail'] : 'https://i.ytimg.com/vi/' . rawurlencode($item->id) . '/hqdefault.jpg',
         'date' => is_numeric($item->date ?? null) ? (int) $item->date : (int) strtotime($item->date ?? ''),
         'duration' => $duration,
         'duration_label' => $duration ? format_duration($duration) : '',
         'views' => isset($item->views) ? (int) $item->views : null,
-    ];
+    ] + ($talk ? ['talk' => $talk] : []);
 }
 
 function app_bootstrap(\ODMIN\OAuth $auth, DB $db): array {

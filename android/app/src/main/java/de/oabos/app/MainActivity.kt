@@ -1125,7 +1125,7 @@ internal fun VideoQuickActions(video: Video, app: AppController, canEdit: Boolea
     val favorite = current?.favorites?.any { it.id == video.id } == true
     val queued = current?.queue?.any { it.id == video.id } == true
     val editable = current != null && (canEdit || (!current.modern && !app.busy))
-    if (video.synced) ThumbnailAction(favorite, editable, { app.favorite(video) }) {
+    ThumbnailAction(favorite, editable, { app.favorite(video) }) {
         Icon(Icons.Default.Favorite, if (favorite) "Remove favorite" else "Add to favorites", Modifier.size(19.dp))
     }
     val watched = app.isWatched(video)
@@ -1178,8 +1178,8 @@ private fun VideoActions(video: Video, app: AppController, canEdit: Boolean,
     val watched = app.isWatched(video)
     val activeColor = MaterialTheme.colorScheme.primary
     FlowRow {
-        if (video.synced) {
-            ToolButton(onClick = { app.toggleTvQueue(video) }, enabled = canEdit) {
+        if (!video.localOnly) {
+            if (video.synced) ToolButton(onClick = { app.toggleTvQueue(video) }, enabled = canEdit) {
                 Icon(painterResource(R.drawable.ic_tv), if (onTv) "Remove from TV watch list" else "Watch on TV",
                     tint = if (onTv) activeColor else LocalContentColor.current)
             }
@@ -1239,7 +1239,9 @@ private fun BatchVideoActions(
                         Triple("autoplay", feed?.queue.orEmpty(), app::setQueued),
                         Triple("TV watch list", feed?.tvQueue.orEmpty(), app::setTvQueue),
                     )
-                    if (videos.any(Video::synced)) for ((name, list, change) in lists) {
+                    val talksOnly = videos.none(Video::synced)
+                    for ((name, list, change) in lists) {
+                        if (talksOnly && name != "favorites") continue
                         val ids = list.map(Video::id).toSet()
                         val allowed = if (name == "TV watch list") canEdit else editable
                         if (videos.any { it.id !in ids }) DropdownMenuItem(

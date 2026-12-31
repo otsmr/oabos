@@ -8,6 +8,28 @@ function valid_video_id($video_id) {
     return is_string($video_id) && preg_match('/^[a-zA-Z0-9_-]{11}$/', $video_id);
 }
 
+// Ids of talks from media.ccc.de: a UUID, or "import-…" for older ones. Never as short as a YouTube id.
+function valid_talk_id($id) {
+    return is_string($id) && preg_match('/^[a-zA-Z0-9._-]{12,64}$/', $id);
+}
+
+// What a talk has on top of a YouTube video, from the JSON a client sends; null when it is not usable
+function read_talk($json, $thumbnail) {
+    $talk = is_string($json) ? json_decode($json, true) : null;
+    if (!is_array($talk)) return null;
+    $text = fn($value, $length) => is_string($value) ? mb_substr($value, 0, $length) : "";
+    $link = $text($talk["link"] ?? "", 500);
+    $thumbnail = $text($thumbnail, 500);
+    $tags = array_filter(is_array($talk["tags"] ?? null) ? $talk["tags"] : [], fn($tag) => is_string($tag) && $tag !== "");
+    return [
+        "event" => $text($talk["event"] ?? "", 300),
+        "tags" => array_map(fn($tag) => mb_substr($tag, 0, 100), array_slice(array_values($tags), 0, 20)),
+        "language" => $text($talk["language"] ?? "", 40),
+        "link" => str_starts_with($link, "https://media.ccc.de/") ? $link : "https://media.ccc.de/",
+        "thumbnail" => str_starts_with($thumbnail, "https://static.media.ccc.de/") ? $thumbnail : "",
+    ];
+}
+
 // Seconds, or null when the length is not known (yet)
 function cached_duration($video_id) {
     if (!valid_video_id($video_id)) return null;

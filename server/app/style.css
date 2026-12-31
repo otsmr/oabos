@@ -1276,9 +1276,8 @@ html:not(.is-dragging-channel) .nav-group.is-empty[data-drop-group=""] {
     white-space: nowrap;
 }
 
-/* The server lists only hold YouTube videos */
-.player[data-talk="true"] [data-player-action="watch-later"],
-.player[data-talk="true"] [data-player-action="star"] {
+/* Autoplay only holds YouTube videos */
+.player[data-talk="true"] [data-player-action="watch-later"] {
     display: none;
 }
 

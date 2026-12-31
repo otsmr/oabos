@@ -469,7 +469,8 @@ switch ((string) $_POST["type"]) {
         require_once __DIR__ . "/view.php";
 
         $video_id = (string) ($_POST["id"] ?? "");
-        if (!valid_video_id($video_id)) die(json_encode(["error" => "Ungültiges Video."]));
+        $talk = valid_talk_id($video_id) ? read_talk($_POST["talk"] ?? null, $_POST["thumbnail"] ?? "") : null;
+        if (!valid_video_id($video_id) && $talk === null) die(json_encode(["error" => "Ungültiges Video."]));
 
         $starred = array_values(array_filter($db->get_starred(), function ($item) use ($video_id) {
             return $item["id"] !== $video_id;
@@ -491,7 +492,7 @@ switch ((string) $_POST["type"]) {
         array_unshift($starred, [
             "id" => $video_id,
             "title" => mb_substr((string) ($_POST["title"] ?? ""), 0, 300),
-            "channel" => mb_substr((string) ($_POST["channel"] ?? ""), 0, 100),
+            "channel" => mb_substr((string) ($_POST["channel"] ?? ""), 0, $talk ? 300 : 100),
             "channel_id" => $channel_id,
             "youtube_id" => $youtube_id,
             "date" => date("c", (int) ($_POST["date"] ?? time())),
@@ -499,7 +500,7 @@ switch ((string) $_POST["type"]) {
             "duration" => cached_duration($video_id) ?? ((int) ($_POST["duration"] ?? 0) ?: null),
             "description" => $cached->description ?? null,
             "starred_at" => time(),
-        ]);
+        ] + ($talk ? ["talk" => $talk] : []));
 
         $db->update_starred(array_slice($starred, 0, 5000));
         die(json_encode(["ok" => true]));

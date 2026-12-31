@@ -925,7 +925,7 @@ function fillPlayerDetails(card) {
     const isTalk = !isYouTubeID(card.dataset.videoId);
     playerEl.dataset.talk = String(isTalk);
     const website = $("#playerYoutubeLink");
-    website.href = isTalk ? item.dataset.talkLink || "https://media.ccc.de/" : `https://www.youtube.com/watch?v=${encodeURIComponent(card.dataset.videoId)}`;
+    website.href = isTalk ? JSON.parse(item.dataset.talk || "{}").link || "https://media.ccc.de/" : `https://www.youtube.com/watch?v=${encodeURIComponent(card.dataset.videoId)}`;
     website.title = isTalk ? "Auf media.ccc.de öffnen" : "Auf YouTube öffnen";
     website.querySelector(".player-btn-label").textContent = isTalk ? "media.ccc.de" : "YouTube";
     renderUpNext(card);
@@ -1302,6 +1302,7 @@ async function toggleStarred(videoID) {
             date: item.dataset.date || "",
             views: item.dataset.views || "",
             duration: item.dataset.duration || "",
+            ...(item.dataset.talk ? { talk: item.dataset.talk, thumbnail: item.querySelector(".video-thumbnail").getAttribute("src") } : {}),
         });
     } catch (e) {
         console.error("Error saving favorite", e);
@@ -2442,7 +2443,7 @@ const durationObserver = "IntersectionObserver" in window ? new IntersectionObse
 
 function observeDurations() {
     if (!durationObserver) return;
-    document.querySelectorAll(".feed-item:not([data-duration])").forEach(item => {
+    document.querySelectorAll(".feed-item:not([data-duration]):not([data-talk])").forEach(item => {
         const card = item.querySelector(".video-card[data-video-id]");
         if (card && !durationRequested.has(card.dataset.videoId)) durationObserver.observe(item);
     });

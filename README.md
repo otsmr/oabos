@@ -20,7 +20,7 @@ YouTube subscriptions as a plain feed, with a self-hosted web server and an Andr
 
 **CCC** on phone, TV and website lists every Chaos Communication Congress on [media.ccc.de](https://media.ccc.de); **All events** (**Alle Veranstaltungen**) adds the other conferences published there. Talks show their speakers, views, length and tags, and play in the original language with the description in the player. On TV, open the description from the playback controls.
 
-On the phone, downloaded talks appear under **Downloads** with the YouTube videos. Favorites, autoplay and the TV watch list only take YouTube videos, and the position in a talk stays on the device.
+On the phone, downloaded talks appear under **Downloads** with the YouTube videos. Talks can be favorites like any video. Autoplay and the TV watch list only take YouTube videos, and the position in a talk stays on the device.
 
 ## Web playback
 

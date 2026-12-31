@@ -35,7 +35,7 @@ data class Video(
         else -> id
     }
 
-    // Lists and progress of these are kept on the server, which only knows YouTube videos.
+    // Autoplay, the TV watch list and progress on the server only take YouTube videos; favorites also take talks.
     internal val synced: Boolean get() = !localOnly && talk == null
 
     fun json() = JSONObject()

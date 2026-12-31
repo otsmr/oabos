@@ -106,6 +106,36 @@ try {
     [$status] = $request(['type' => 'bootstrap'], $phone, '/api/app.php', 'POST', ['Origin: https://untrusted.example']);
     $check($status === 403, 'Cross-origin API request was accepted.');
 
+    // Talks from media.ccc.de, with both kinds of ids it uses
+    $talk = ['event' => '40C3', 'tags' => ['Science', '<b>'], 'language' => 'deu', 'link' => 'https://media.ccc.de/v/nightmares'];
+    $star = ['type' => 'star', 'id' => '580d3ef0-eb55-5a27-acb8-9670d3317519', 'title' => 'Security Nightmares',
+        'channel' => 'Ron, Constanze Kurz', 'date' => '1798637400', 'views' => '7514', 'duration' => '3596',
+        'talk' => json_encode($talk), 'thumbnail' => 'https://static.media.ccc.de/a.jpg'];
+    [$status, $json] = $request($star, $phone);
+    $check($status === 200 && ($json['ok'] ?? false) === true, 'A talk could not become a favorite.');
+    [, $json] = $request(['id' => 'import-15e4361b2ab005ddb4', 'thumbnail' => 'https://evil.example/a.jpg',
+        'talk' => json_encode(['link' => 'javascript:alert(1)'] + $talk)] + $star, $phone, '/api/public.php');
+    $check(($json['ok'] ?? false) === true, 'The website could not save an older talk as a favorite.');
+    [, $json] = $request(['id' => 'v0000000005', 'talk' => ''] + $star, $phone);
+    $check(($json['ok'] ?? false) === true, 'A YouTube video could not become a favorite.');
+    [, $json] = $request(['talk' => ''] + $star, $phone);
+    $check(isset($json['error']), 'A talk id without talk data was accepted.');
+    [, $json] = $request(['id' => '../../users'] + $star, $phone);
+    $check(isset($json['error']), 'An invalid talk id was accepted.');
+    [, $json] = $request(['type' => 'bootstrap'], $phone);
+    [$youtube, $import, $saved] = $json['favorites'];
+    $check(!isset($youtube['talk']) && str_starts_with($youtube['thumbnail'], 'https://i.ytimg.com/'), 'A YouTube favorite changed.');
+    $check($import['talk']['link'] === 'https://media.ccc.de/' && $import['thumbnail'] === '', 'Foreign links were kept.');
+    $check($saved['id'] === $star['id'] && $saved['thumbnail'] === $star['thumbnail'] && $saved['date'] === 1798637400 &&
+        $saved['duration'] === 3596 && $saved['views'] === 7514 && $saved['talk']['tags'] === $talk['tags'] &&
+        $saved['talk']['language'] === 'deu' && $saved['channel'] === $star['channel'], 'A favorite talk lost its details.');
+    [$status, , , $home] = $request([], $phone, '/index.php', 'GET');
+    $check($status === 200 && str_contains($home, 'data-star="' . $star['id'] . '"') && str_contains($home, 'Science · &lt;b&gt;') &&
+        !str_contains($home, 'data-tv-queue="' . $star['id'] . '"'), 'The website did not render the favorite talk.');
+    foreach ($json['favorites'] as $favorite) $request(['type' => 'unstar', 'id' => $favorite['id']], $phone);
+    [, $json] = $request(['type' => 'bootstrap'], $phone);
+    $check($json['favorites'] === [], 'Favorites could not be removed.');
+
     $watched = ['type' => 'mark_watched', 'ids' => 'v0000000000,v0000000060'];
     [$status] = $request($watched);
     $check($status === 401, 'Anonymous client marked videos as watched.');

@@ -109,12 +109,13 @@ function render_channel_avatar($name, $avatar_url) {
 function render_video_card($item, $avatar_url = null) {
     $views = isset($item->views) ? (int) $item->views : null;
     $duration = !empty($item->duration) ? (int) $item->duration : cached_duration($item->id);
+    $talk = (array) ($item->talk ?? []); // a favorite from media.ccc.de
     ob_start();
 ?>
-<li class="feed-item" data-channel-id="<?php echo htmlspecialchars($item->channel_id); ?>" data-date="<?php echo (int) strtotime($item->date); ?>"<?php if ($views !== null): ?> data-views="<?php echo $views; ?>"<?php endif; ?><?php if ($duration !== null): ?> data-duration="<?php echo $duration; ?>"<?php endif; ?><?php if (!empty($item->youtube_id)): ?> data-youtube-id="<?php echo htmlspecialchars($item->youtube_id); ?>"<?php endif; ?>>
+<li class="feed-item" data-channel-id="<?php echo htmlspecialchars($item->channel_id); ?>" data-date="<?php echo (int) strtotime($item->date); ?>"<?php if ($views !== null): ?> data-views="<?php echo $views; ?>"<?php endif; ?><?php if ($duration !== null): ?> data-duration="<?php echo $duration; ?>"<?php endif; ?><?php if (!empty($item->youtube_id)): ?> data-youtube-id="<?php echo htmlspecialchars($item->youtube_id); ?>"<?php endif; ?><?php if ($talk): ?> data-talk="<?php echo htmlspecialchars(json_encode($talk)); ?>"<?php endif; ?>>
     <button type="button" class="video-card clickable" data-video-id="<?php echo htmlspecialchars($item->id); ?>">
         <span class="thumbnail-wrapper">
-            <img class="video-thumbnail" src="<?php echo htmlspecialchars($item->img); ?>" alt="" loading="lazy" decoding="async">
+            <img class="video-thumbnail" src="<?php echo htmlspecialchars($talk ? $talk["thumbnail"] : $item->img); ?>" alt="" loading="lazy" decoding="async">
             <span class="play-overlay"><span class="play-overlay-icon"><?php echo icon("play", 32); ?></span></span>
             <span class="playing-badge"><?php echo icon("play", 14); ?>Läuft</span>
             <?php if ($duration !== null): ?><span class="video-duration"><?php echo format_duration($duration); ?></span><?php endif; ?>
@@ -129,18 +130,24 @@ function render_video_card($item, $avatar_url = null) {
                         <?php // No whitespace inside, it would show as extra space around the dots ?>
                         <span class="video-stats"><?php if ($views !== null): ?><span class="views"><?php echo format_views($views); ?></span><span class="meta-dot" aria-hidden="true">&bull;</span><?php endif; ?><span class="time"><?php echo htmlspecialchars(human_time_diff($item->date)); ?></span></span>
                     </span>
+                    <?php if (!empty($talk["tags"])): ?><span class="talk-tags"><?php echo htmlspecialchars(implode(" · ", $talk["tags"])); ?></span><?php endif; ?>
                 </span>
             </span>
         </span>
     </button>
+    <?php // The other lists only take YouTube videos ?>
+    <?php if (!$talk): ?>
     <button type="button" class="card-action-btn clickable" data-mark-watched="<?php echo htmlspecialchars($item->id); ?>" aria-label="Als gesehen markieren" title="Als gesehen markieren">
         <?php echo icon("watched", 18); ?>
     </button>
+    <?php endif; ?>
     <span class="card-actions">
+        <?php if (!$talk): ?>
         <button type="button" class="card-action-btn clickable" data-tv-queue="<?php echo htmlspecialchars($item->id); ?>" aria-label="Zur TV-Watchlist hinzufügen" title="Zur TV-Watchlist hinzufügen">TV</button>
         <button type="button" class="card-action-btn watch-later-btn clickable" data-watch-later="<?php echo htmlspecialchars($item->id); ?>" aria-pressed="false" aria-label="Zu Autoplay hinzufügen" title="Zu Autoplay hinzufügen">
             <?php echo icon("playlist_add", 18); ?><?php echo icon("check", 18); ?>
         </button>
+        <?php endif; ?>
         <button type="button" class="card-action-btn star-btn clickable" data-star="<?php echo htmlspecialchars($item->id); ?>" aria-pressed="false" aria-label="Zu Favoriten hinzufügen" title="Zu Favoriten hinzufügen">
             <?php echo icon("star", 18); ?><?php echo icon("star_filled", 18); ?>
         </button>

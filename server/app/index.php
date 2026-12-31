@@ -130,7 +130,7 @@ if (!$show_auth) {
     <link rel="icon" type="image/svg+xml" href="img/logo.svg">
     <link rel="alternate icon" type="image/png" href="img/logo.png">
     <link rel="stylesheet" href="own.css?v=2.11.0">
-    <link rel="stylesheet" href="style.css?v=2.15.0">
+    <link rel="stylesheet" href="style.css?v=2.16.0">
     <script>
         // Applied before the first paint, so a resized sidebar does not jump
         try {
@@ -826,13 +826,15 @@ if (!$show_auth) {
                 "folder" => icon("folder", 16),
                 "passkey" => icon("passkey", 18),
                 "play" => icon("play", 32),
+                "star" => icon("star", 18),
+                "star_filled" => icon("star_filled", 18),
                 "play_small" => icon("play", 14),
             ]); ?>;
         </script>
     <?php endif; ?>
     <script src="sponsorblock.js?v=2.13.0" defer></script>
-    <script src="ccc.js?v=1.0.0" defer></script>
-    <script src="main.js?v=2.15.0" defer></script>
+    <script src="ccc.js?v=1.1.0" defer></script>
+    <script src="main.js?v=2.16.0" defer></script>
     <script src="own-apps.js?v=1.0.0" defer></script>
 
 </body>

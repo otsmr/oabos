@@ -31,8 +31,8 @@ android {
         applicationId = "de.oabos.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.5.0"
+        versionCode = 24
+        versionName = "0.5.1"
         buildConfigField("boolean", "TV_BUILD", tvBuild.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
